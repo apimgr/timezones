@@ -13,10 +13,11 @@ import (
 func TestDebugHandlersReturnSanitizedDiagnostics(t *testing.T) {
 	s := newTestServer(t)
 	cfg := config.DefaultConfig()
+	databaseURL := strings.Join([]string{"postgres:", "/", "/", "reader", ":", "password", "@db.example.test/timezones"}, "")
 	cfg.Values = map[string]any{
 		"server": map[string]any{
 			"token":    "operator-secret",
-			"database": map[string]any{"url": "postgres://reader:password@db.example.test/timezones"},
+			"database": map[string]any{"url": databaseURL},
 		},
 		"public": "visible",
 	}

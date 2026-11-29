@@ -38,6 +38,7 @@ CONTAINER_NAME=
 
 __cleanup() {
   if [ -n "$CONTAINER_NAME" ]; then
+    docker exec --user 0 "$CONTAINER_NAME" chown -R "$SET_UID" /config /data >/dev/null 2>&1 || true
     docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
   fi
   if [ -n "$TEMP_DIR" ] && [ -d "$TEMP_DIR" ]; then
