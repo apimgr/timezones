@@ -35,6 +35,13 @@ envelope.
 | GET | `/api/v1/stats` | Dataset statistics |
 | GET | `/api/v1/count` | Dataset record count |
 
+The `offset`, `abbr`, `utc`, and `value` lookup routes are also available as
+browser pages under `/timezones/`. Offset and abbreviation lookups support
+`page` and `limit`; collection and search responses support pagination, while
+the collection also accepts `offset` and `isdst` filters. Search requires a
+non-empty `q` value. The IANA identifier routes accept identifiers containing
+slashes, such as `America/New_York`.
+
 API requests default to JSON. Append `.txt` to any registered API route or send
 `Accept: text/plain` to request its text representation; for example,
 `/api/v1/timezones.txt`, `/api/v1/server/about.txt`, and
@@ -68,6 +75,16 @@ is registered.
 | GET | `/api/v1/server/swagger` | OpenAPI JSON document |
 | GET, POST | `/api/v1/server/graphql` | Read-only GraphQL queries |
 | POST | `/api/v1/server/mcp` | MCP Streamable HTTP endpoint; bearer token required |
+
+The token API also includes primary-token issuance, reveal, rotation, and
+revocation at `/api/v1/server/preferences/tokens/primary`, its `/reveal` and
+`/rotate` subroutes, and `DELETE` on the primary path. Linked tokens can be
+created at the collection path, revealed or rotated by ID, updated with
+`PATCH`, and revoked with `DELETE`. Every token-management operation requires
+the primary owner credential. Primary-token issuance needs no token, but a
+caller presenting any valid token receives `409 Conflict` rather than another
+primary token. Raw values are returned only during issuance or explicit
+reveal.
 
 About and Terms responses contain `title`, raw `content`, and `format`. The
 content is the request-language source after configured placeholders have been

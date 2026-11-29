@@ -15,11 +15,14 @@ const (
 	Production Mode = "production"
 	// Development mode - optimized for development
 	Development Mode = "development"
+	// Debug mode - development behavior with maximum diagnostic detail.
+	Debug Mode = "debug"
 )
 
 var (
-	currentMode Mode = Production // Default mode
-	mu          sync.RWMutex
+	currentMode  Mode = Production // Default mode
+	debugEnabled bool
+	mu           sync.RWMutex
 )
 
 // Get returns the current application mode
@@ -43,22 +46,38 @@ func Set(mode string) error {
 	return nil
 }
 
+// SetDebugEnabled controls explicit diagnostics independently of application mode.
+func SetDebugEnabled(enabled bool) {
+	mu.Lock()
+	debugEnabled = enabled
+	mu.Unlock()
+}
+
+// DebugEnabled reports whether the explicit debug flag or environment enabled diagnostics.
+func DebugEnabled() bool {
+	mu.RLock()
+	defer mu.RUnlock()
+	return debugEnabled
+}
+
 // ParseMode parses a mode string and returns the corresponding Mode
 // Accepts: "dev", "development", "prod", "production"
 func ParseMode(s string) (Mode, error) {
 	switch s {
 	case "dev", "development":
 		return Development, nil
+	case "debug":
+		return Debug, nil
 	case "prod", "production":
 		return Production, nil
 	default:
-		return "", fmt.Errorf("invalid mode: %s (valid options: dev, development, prod, production)", s)
+		return "", fmt.Errorf("invalid mode: %s (valid options: dev, development, debug, prod, production)", s)
 	}
 }
 
 // IsDevelopment returns true if the current mode is development
 func IsDevelopment() bool {
-	return Get() == Development
+	return Get() == Development || Get() == Debug
 }
 
 // IsProduction returns true if the current mode is production
@@ -96,7 +115,7 @@ func GetErrorDetail(err error) string {
 		return ""
 	}
 
-	if IsDevelopment() {
+	if IsDevelopment() || DebugEnabled() {
 		// Return detailed error with stack trace
 		stack := debug.Stack()
 		return fmt.Sprintf("Error: %v\n\nStack trace:\n%s", err, string(stack))
@@ -108,7 +127,7 @@ func GetErrorDetail(err error) string {
 
 // ShouldShowDebugEndpoints returns true if debug endpoints should be enabled
 func ShouldShowDebugEndpoints() bool {
-	return IsDevelopment()
+	return DebugEnabled()
 }
 
 // GetCacheHeaders returns appropriate cache headers based on the current mode
@@ -131,7 +150,7 @@ func GetCacheHeaders() map[string]string {
 
 // GetLogLevel returns the appropriate log level for the current mode
 func GetLogLevel() string {
-	if IsDevelopment() {
+	if IsDevelopment() || DebugEnabled() {
 		return "debug"
 	}
 	return "info"
@@ -154,14 +173,14 @@ func ShouldEnableAutoReload() bool {
 
 // ShouldEnableProfiling returns true if profiling should be enabled
 func ShouldEnableProfiling() bool {
-	return IsDevelopment()
+	return IsDevelopment() || DebugEnabled()
 }
 
 // GetPanicRecoveryDetail returns panic recovery details based on mode
 // Development: full stack trace
 // Production: generic error message
 func GetPanicRecoveryDetail(recovered interface{}) string {
-	if IsDevelopment() {
+	if IsDevelopment() || DebugEnabled() {
 		stack := debug.Stack()
 		return fmt.Sprintf("Panic: %v\n\nStack trace:\n%s", recovered, string(stack))
 	}

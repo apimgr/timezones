@@ -13,6 +13,7 @@ func resetMode(t *testing.T) {
 	t.Helper()
 	t.Cleanup(func() {
 		_ = Set("production")
+		SetDebugEnabled(false)
 	})
 }
 
@@ -26,6 +27,7 @@ func TestParseMode(t *testing.T) {
 	}{
 		{name: "dev alias", input: "dev", want: Development},
 		{name: "development", input: "development", want: Development},
+		{name: "debug", input: "debug", want: Debug},
 		{name: "prod alias", input: "prod", want: Production},
 		{name: "production", input: "production", want: Production},
 		{name: "empty string", input: "", wantErr: true},
@@ -95,8 +97,10 @@ func TestInitialize(t *testing.T) {
 	resetMode(t)
 
 	t.Run("cli flag wins", func(t *testing.T) {
-		os.Setenv("MODE", "production")
-		defer os.Unsetenv("MODE")
+		if err := os.Setenv("MODE", "production"); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = os.Unsetenv("MODE") }()
 
 		if err := Initialize("development"); err != nil {
 			t.Fatalf("Initialize(development) unexpected error: %v", err)
@@ -106,9 +110,20 @@ func TestInitialize(t *testing.T) {
 		}
 	})
 
+	t.Run("debug mode is supported", func(t *testing.T) {
+		if err := Initialize("debug"); err != nil {
+			t.Fatalf("Initialize(debug) unexpected error: %v", err)
+		}
+		if Get() != Debug || !IsDevelopment() || IsProduction() {
+			t.Errorf("debug mode state = %v, want development behavior without production", Get())
+		}
+	})
+
 	t.Run("env var used when no cli flag", func(t *testing.T) {
-		os.Setenv("MODE", "development")
-		defer os.Unsetenv("MODE")
+		if err := os.Setenv("MODE", "development"); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = os.Unsetenv("MODE") }()
 
 		if err := Initialize(""); err != nil {
 			t.Fatalf("Initialize(\"\") unexpected error: %v", err)
@@ -119,7 +134,7 @@ func TestInitialize(t *testing.T) {
 	})
 
 	t.Run("defaults to production", func(t *testing.T) {
-		os.Unsetenv("MODE")
+		_ = os.Unsetenv("MODE")
 
 		if err := Initialize(""); err != nil {
 			t.Fatalf("Initialize(\"\") unexpected error: %v", err)
@@ -169,8 +184,8 @@ func TestModeDependentHelpers(t *testing.T) {
 	resetMode(t)
 
 	_ = Set("development")
-	if !ShouldShowDebugEndpoints() {
-		t.Error("ShouldShowDebugEndpoints() in dev = false, want true")
+	if ShouldShowDebugEndpoints() {
+		t.Error("ShouldShowDebugEndpoints() in dev = true, want false without debug opt-in")
 	}
 	if ShouldCacheTemplates() {
 		t.Error("ShouldCacheTemplates() in dev = true, want false")
@@ -220,6 +235,16 @@ func TestModeDependentHelpers(t *testing.T) {
 	}
 	if GetPanicRecoveryDetail("panic!") != "Internal Server Error" {
 		t.Errorf("GetPanicRecoveryDetail() in prod = %q, want generic message", GetPanicRecoveryDetail("panic!"))
+	}
+	SetDebugEnabled(true)
+	if !ShouldShowDebugEndpoints() || !ShouldEnableProfiling() || GetLogLevel() != "debug" {
+		t.Error("explicit debug diagnostics were not enabled in production mode")
+	}
+	if !strings.Contains(GetErrorDetail(errors.New("boom")), "Stack trace:") || !strings.Contains(GetPanicRecoveryDetail("panic!"), "Stack trace:") {
+		t.Error("explicit debug diagnostics should include detailed errors and panic traces")
+	}
+	if !ShouldCacheTemplates() || ShouldEnableAutoReload() {
+		t.Error("the explicit debug flag must not change production mode cache behavior")
 	}
 }
 

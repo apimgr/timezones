@@ -1,31 +1,29 @@
-{{define "content"}}
-<div class="hero">
-    <h1>🌍 Timezones API</h1>
-    <p class="subtitle">Comprehensive timezone data with UTC offsets, DST information, and regional identifiers</p>
-    <div class="stats-grid">
-        <div class="stat-card">
-            <div class="stat-number">{{.TotalCount}}</div>
-            <div class="stat-label">Timezones</div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-number">{{.Version}}</div>
-            <div class="stat-label">Version</div>
-        </div>
-    </div>
-</div>
+{{define "home"}}
+<header class="page-header">
+    <h1 class="page-title">{{t "home.title"}}</h1>
+    <p class="page-lead">{{t "home.description"}}</p>
+</header>
 
-<div class="section finder-section">
-    <h2>Find a timezone</h2>
-    <p>Search by timezone name, abbreviation, city, region, or IANA identifier.</p>
-    <form class="timezone-search" method="get" action="/">
-        <label for="timezone-query">Timezone</label>
+<section class="section-card" aria-labelledby="home-summary">
+    <h2 id="home-summary">{{t "home.summary"}}</h2>
+    <dl>
+        <div><dt>{{t "home.count"}}</dt><dd>{{.TotalCount}}</dd></div>
+        <div><dt>{{t "common.version"}}</dt><dd>{{.Version}}</dd></div>
+    </dl>
+</section>
+
+<section class="section-card finder-section" aria-labelledby="home-finder">
+    <h2 id="home-finder">{{t "home.find"}}</h2>
+    <p>{{t "home.search_by"}}</p>
+    <form class="timezone-search" method="get" action="{{path .BaseURL "/"}}">
+        <label for="timezone-query">{{t "home.timezone"}}</label>
         <div class="search-controls">
-            <input id="timezone-query" name="q" type="search" value="{{.Query}}" maxlength="128" placeholder="America/New_York, EST, or Tokyo">
-            <button type="submit">Search</button>
+            <input id="timezone-query" name="q" type="search" value="{{.Query}}" maxlength="128" placeholder="{{t "home.search_placeholder"}}">
+            <button class="btn btn-primary" type="submit">{{t "common.search"}}</button>
         </div>
     </form>
     {{if .Query}}
-    <h3>Results for “{{.Query}}”</h3>
+    <h3>{{.ResultsTitle}}</h3>
     {{if .Results}}
     <div class="timezone-results">
         {{range .Results}}
@@ -33,108 +31,61 @@
             <h4>{{.Value}}</h4>
             <p>{{.Text}}</p>
             <dl>
-                <div><dt>Abbreviation</dt><dd>{{.Abbr}}</dd></div>
-                <div><dt>UTC offset</dt><dd>{{printf "%+.2f" .Offset}} hours</dd></div>
-                <div><dt>DST flag in dataset</dt><dd>{{.IsDST}}</dd></div>
-                <div><dt>IANA identifiers</dt><dd>{{range $i, $identifier := .UTC}}{{if $i}}, {{end}}<code>{{$identifier}}</code>{{end}}</dd></div>
+                <div><dt>{{t "timezones.abbreviation"}}</dt><dd>{{.Abbr}}</dd></div>
+                <div><dt>{{t "timezones.offset"}}</dt><dd>{{printf "%+.2f" .Offset}} {{t "common.hours"}}</dd></div>
+                <div><dt>{{t "timezones.dst"}}</dt><dd>{{if .IsDST}}{{t "common.yes"}}{{else}}{{t "common.no"}}{{end}}</dd></div>
+                <div><dt>{{t "timezones.identifiers"}}</dt><dd>{{range $i, $identifier := .UTC}}{{if $i}}, {{end}}<a href="{{path $.BaseURL (printf "/timezones/current/%s" $identifier)}}"><code>{{$identifier}}</code></a>{{end}}</dd></div>
             </dl>
         </article>
         {{end}}
     </div>
     {{else}}
-    <p>No matching timezone records were found.</p>
+    <p>{{t "home.no_results"}}</p>
     {{end}}
     {{end}}
-</div>
+</section>
 
-<div class="section">
-    <h2>API Endpoints</h2>
+<section class="section-card" aria-labelledby="home-explore">
+    <h2 id="home-explore">{{t "home.explore"}}</h2>
+    <p><a href="{{path .BaseURL "/timezones"}}">{{t "home.browse"}}</a> · <a href="{{path .BaseURL "/timezones/random"}}">{{t "home.random"}}</a> · <a href="{{path .BaseURL "/stats"}}">{{t "home.view_statistics"}}</a> · <a href="{{path .BaseURL "/count"}}">{{t "home.view_count"}}</a></p>
+</section>
+
+<section class="section-card" aria-labelledby="home-endpoints">
+    <h2 id="home-endpoints">{{t "home.endpoints"}}</h2>
     <div class="endpoints-grid">
-        <div class="endpoint-card">
-            <div class="endpoint-method">GET</div>
-            <div class="endpoint-path">/api/v1/timezones.json</div>
-            <div class="endpoint-desc">Get raw JSON timezone data</div>
-        </div>
-
-        <div class="endpoint-card">
-            <div class="endpoint-method">GET</div>
-            <div class="endpoint-path">/api/v1/timezones</div>
-            <div class="endpoint-desc">Get all timezones (JSON API response)</div>
-        </div>
-
-        <div class="endpoint-card">
-            <div class="endpoint-method">GET</div>
-            <div class="endpoint-path">/api/v1/timezones/search?q={query}</div>
-            <div class="endpoint-desc">Search timezones by text</div>
-        </div>
-
-        <div class="endpoint-card">
-            <div class="endpoint-method">GET</div>
-            <div class="endpoint-path">/api/v1/timezones/offset/{offset}</div>
-            <div class="endpoint-desc">Get timezones by UTC offset (-5, 0, +8, etc.)</div>
-        </div>
-
-        <div class="endpoint-card">
-            <div class="endpoint-method">GET</div>
-            <div class="endpoint-path">/api/v1/timezones/abbr/{abbr}</div>
-            <div class="endpoint-desc">Get timezones by abbreviation (EST, PST, etc.)</div>
-        </div>
-
-        <div class="endpoint-card">
-            <div class="endpoint-method">GET</div>
-            <div class="endpoint-path">/api/v1/timezones/utc/{utc}</div>
-            <div class="endpoint-desc">Get timezone by UTC identifier (America/New_York)</div>
-        </div>
-
-        <div class="endpoint-card">
-            <div class="endpoint-method">GET</div>
-            <div class="endpoint-path">/api/v1/timezones/value/{value}</div>
-            <div class="endpoint-desc">Get timezone by value (Eastern Standard Time)</div>
-        </div>
-
-        <div class="endpoint-card">
-            <div class="endpoint-method">GET</div>
-            <div class="endpoint-path">/api/v1/stats</div>
-            <div class="endpoint-desc">Get timezone statistics</div>
-        </div>
+        <article class="endpoint-card"><span class="endpoint-method">GET</span><code class="endpoint-path">{{.BaseURL}}{{.APIPrefix}}/timezones.json</code><p class="endpoint-desc">{{t "home.raw_json"}}</p></article>
+        <article class="endpoint-card"><span class="endpoint-method">GET</span><code class="endpoint-path">{{.BaseURL}}{{.APIPrefix}}/timezones</code><p class="endpoint-desc">{{t "home.all_timezones"}}</p></article>
+        <article class="endpoint-card"><span class="endpoint-method">GET</span><code class="endpoint-path">{{.BaseURL}}{{.APIPrefix}}/timezones/search?q={query}</code><p class="endpoint-desc">{{t "home.search_timezones"}}</p></article>
+        <article class="endpoint-card"><span class="endpoint-method">GET</span><code class="endpoint-path">{{.BaseURL}}{{.APIPrefix}}/timezones/offset/{offset}</code><p class="endpoint-desc">{{t "home.offset_timezones"}}</p></article>
+        <article class="endpoint-card"><span class="endpoint-method">GET</span><code class="endpoint-path">{{.BaseURL}}{{.APIPrefix}}/timezones/abbr/{abbr}</code><p class="endpoint-desc">{{t "home.abbr_timezones"}}</p></article>
+        <article class="endpoint-card"><span class="endpoint-method">GET</span><code class="endpoint-path">{{.BaseURL}}{{.APIPrefix}}/timezones/utc/{iana-id}</code><p class="endpoint-desc">{{t "home.utc_timezone"}}</p></article>
+        <article class="endpoint-card"><span class="endpoint-method">GET</span><code class="endpoint-path">{{.BaseURL}}{{.APIPrefix}}/timezones/value/{name}</code><p class="endpoint-desc">{{t "home.value_timezone"}}</p></article>
+        <article class="endpoint-card"><span class="endpoint-method">GET</span><code class="endpoint-path">{{.BaseURL}}{{.APIPrefix}}/timezones/current/{iana-id}</code><p class="endpoint-desc">{{t "home.current_time"}}</p></article>
+        <article class="endpoint-card"><span class="endpoint-method">GET</span><code class="endpoint-path">{{.BaseURL}}{{.APIPrefix}}/stats</code><p class="endpoint-desc">{{t "home.timezone_statistics"}}</p></article>
     </div>
-</div>
+</section>
 
-<div class="section">
-    <h2>Quick Examples</h2>
+<section class="section-card" aria-labelledby="home-examples">
+    <h2 id="home-examples">{{t "home.quick_examples"}}</h2>
     <div class="code-examples">
-        <div class="code-block">
-            <div class="code-title">Get all timezones</div>
-            <pre><code>curl http://localhost:8080/api/v1/timezones</code></pre>
-        </div>
-
-        <div class="code-block">
-            <div class="code-title">Search for "pacific"</div>
-            <pre><code>curl http://localhost:8080/api/v1/timezones/search?q=pacific</code></pre>
-        </div>
-
-        <div class="code-block">
-            <div class="code-title">Get timezones with offset -5 (EST)</div>
-            <pre><code>curl http://localhost:8080/api/v1/timezones/offset/-5</code></pre>
-        </div>
-
-        <div class="code-block">
-            <div class="code-title">Get timezone for America/New_York</div>
-            <pre><code>curl http://localhost:8080/api/v1/timezones/utc/America/New_York</code></pre>
-        </div>
+        <div class="code-block"><h3>{{t "home.all_timezones"}}</h3><pre><code>curl -q -LSsf {{.BaseURL}}{{.APIPrefix}}/timezones</code></pre><button class="copy-btn" type="button" data-copy="curl -q -LSsf {{.BaseURL}}{{.APIPrefix}}/timezones" data-copied-label="{{t "common.copied"}}"><span class="copy-icon" aria-hidden="true">⧉</span><span class="copy-text" aria-live="polite">{{t "common.copy"}}</span></button></div>
+        <div class="code-block"><h3>{{t "home.search_timezones"}}</h3><pre><code>curl -q -LSsf '{{.BaseURL}}{{.APIPrefix}}/timezones/search?q=pacific'</code></pre><button class="copy-btn" type="button" data-copy="curl -q -LSsf '{{.BaseURL}}{{.APIPrefix}}/timezones/search?q=pacific'" data-copied-label="{{t "common.copied"}}"><span class="copy-icon" aria-hidden="true">⧉</span><span class="copy-text" aria-live="polite">{{t "common.copy"}}</span></button></div>
+        <div class="code-block"><h3>{{t "home.offset_timezones"}}</h3><pre><code>curl -q -LSsf {{.BaseURL}}{{.APIPrefix}}/timezones/offset/-5</code></pre><button class="copy-btn" type="button" data-copy="curl -q -LSsf {{.BaseURL}}{{.APIPrefix}}/timezones/offset/-5" data-copied-label="{{t "common.copied"}}"><span class="copy-icon" aria-hidden="true">⧉</span><span class="copy-text" aria-live="polite">{{t "common.copy"}}</span></button></div>
+        <div class="code-block"><h3>{{t "home.utc_timezone"}}</h3><pre><code>curl -q -LSsf {{.BaseURL}}{{.APIPrefix}}/timezones/utc/America%2FNew_York</code></pre><button class="copy-btn" type="button" data-copy="curl -q -LSsf {{.BaseURL}}{{.APIPrefix}}/timezones/utc/America%2FNew_York" data-copied-label="{{t "common.copied"}}"><span class="copy-icon" aria-hidden="true">⧉</span><span class="copy-text" aria-live="polite">{{t "common.copy"}}</span></button></div>
+        <div class="code-block"><h3>{{t "home.current_time"}}</h3><pre><code>curl -q -LSsf {{.BaseURL}}{{.APIPrefix}}/timezones/current/America%2FNew_York</code></pre><button class="copy-btn" type="button" data-copy="curl -q -LSsf {{.BaseURL}}{{.APIPrefix}}/timezones/current/America%2FNew_York" data-copied-label="{{t "common.copied"}}"><span class="copy-icon" aria-hidden="true">⧉</span><span class="copy-text" aria-live="polite">{{t "common.copy"}}</span></button></div>
     </div>
-</div>
+</section>
 
-<div class="section">
-    <h2>Data Format</h2>
-    <p>Each timezone entry contains:</p>
-    <ul class="feature-list">
-        <li><strong>value</strong> - Timezone name (e.g., "Eastern Standard Time")</li>
-        <li><strong>abbr</strong> - Abbreviation (e.g., "EST", "PST")</li>
-        <li><strong>offset</strong> - UTC offset in hours (e.g., -5, 0, +8)</li>
-        <li><strong>isdst</strong> - Whether DST is active (boolean)</li>
-        <li><strong>text</strong> - Human-readable description</li>
-        <li><strong>utc</strong> - Array of IANA timezone identifiers</li>
-    </ul>
-</div>
+<section class="section-card" aria-labelledby="home-data-format">
+    <h2 id="home-data-format">{{t "home.data_format"}}</h2>
+    <p>{{t "home.data_format_description"}}</p>
+    <dl>
+        <div><dt><code>value</code></dt><dd>{{t "home.field_value"}}</dd></div>
+        <div><dt><code>abbr</code></dt><dd>{{t "home.field_abbr"}}</dd></div>
+        <div><dt><code>offset</code></dt><dd>{{t "home.field_offset"}}</dd></div>
+        <div><dt><code>isdst</code></dt><dd>{{t "home.field_isdst"}}</dd></div>
+        <div><dt><code>text</code></dt><dd>{{t "home.field_text"}}</dd></div>
+        <div><dt><code>utc</code></dt><dd>{{t "home.field_utc"}}</dd></div>
+    </dl>
+</section>
 {{end}}

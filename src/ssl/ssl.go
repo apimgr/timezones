@@ -1,14 +1,18 @@
 package ssl
 
 import (
+	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/crypto/acme/autocert"
 )
@@ -17,6 +21,11 @@ import (
 type Config struct {
 	Enabled     bool
 	CertPath    string
+	CertFile    string
+	KeyFile     string
+	ConfigDir   string
+	FQDN        string
+	MinVersion  string
 	LetsEncrypt LetsEncryptConfig
 }
 
@@ -55,17 +64,19 @@ func (m *Manager) GetTLSConfig(domains []string) (*tls.Config, error) {
 		return nil, nil
 	}
 
-	// Check for existing certificates first (e.g., from /etc/letsencrypt/live)
+	if m.config.FQDN != "" {
+		domains = append([]string{m.config.FQDN}, domains...)
+	}
+	if m.config.CertFile != "" || m.config.KeyFile != "" {
+		if m.config.CertFile == "" || m.config.KeyFile == "" {
+			return nil, fmt.Errorf("both server.ssl.cert and server.ssl.key must be configured")
+		}
+		return m.loadCertificate(m.config.CertFile, m.config.KeyFile, domains)
+	}
+	// Check for existing certificates first (e.g., from certbot).
 	if cert, key := m.findExistingCerts(domains); cert != "" && key != "" {
 		log.Printf("Using existing certificate: %s", cert)
-		tlsCert, err := tls.LoadX509KeyPair(cert, key)
-		if err != nil {
-			return nil, fmt.Errorf("failed to load certificate: %w", err)
-		}
-		return &tls.Config{
-			Certificates: []tls.Certificate{tlsCert},
-			MinVersion:   tls.VersionTLS12,
-		}, nil
+		return m.loadCertificate(cert, key, domains)
 	}
 
 	// Use Let's Encrypt if enabled
@@ -76,22 +87,49 @@ func (m *Manager) GetTLSConfig(domains []string) (*tls.Config, error) {
 	// Check for manual certificates
 	if cert, key := m.findManualCerts(domains); cert != "" && key != "" {
 		log.Printf("Using manual certificate: %s", cert)
-		tlsCert, err := tls.LoadX509KeyPair(cert, key)
-		if err != nil {
-			return nil, fmt.Errorf("failed to load certificate: %w", err)
-		}
-		return &tls.Config{
-			Certificates: []tls.Certificate{tlsCert},
-			MinVersion:   tls.VersionTLS12,
-		}, nil
+		return m.loadCertificate(cert, key, domains)
 	}
 
 	return nil, fmt.Errorf("no certificates available and Let's Encrypt not enabled")
 }
 
+func (m *Manager) loadCertificate(certPath, keyPath string, domains []string) (*tls.Config, error) {
+	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load certificate: %w", err)
+	}
+	if len(cert.Certificate) == 0 {
+		return nil, fmt.Errorf("certificate %s contains no certificates", certPath)
+	}
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		return nil, fmt.Errorf("parse certificate %s: %w", certPath, err)
+	}
+	now := time.Now()
+	if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
+		return nil, fmt.Errorf("certificate %s is not currently valid", certPath)
+	}
+	for _, domain := range domains {
+		if domain != "" && net.ParseIP(domain) == nil {
+			if err := leaf.VerifyHostname(domain); err != nil {
+				return nil, fmt.Errorf("certificate %s does not match configured FQDN %q", certPath, domain)
+			}
+		}
+	}
+	version := uint16(tls.VersionTLS12)
+	if strings.EqualFold(m.config.MinVersion, "TLS1.3") {
+		version = tls.VersionTLS13
+	}
+	return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: version}, nil
+}
+
 // getLetsEncryptTLSConfig configures autocert for Let's Encrypt
 func (m *Manager) getLetsEncryptTLSConfig(domains []string) (*tls.Config, error) {
-	cacheDir := filepath.Join(m.config.CertPath, "autocert")
+	cacheRoot := m.config.ConfigDir
+	if cacheRoot == "" {
+		cacheRoot = m.config.CertPath
+	}
+	cacheDir := filepath.Join(cacheRoot, "ssl", "letsencrypt", "autocert")
 	if err := os.MkdirAll(cacheDir, 0700); err != nil {
 		return nil, fmt.Errorf("failed to create cert cache dir: %w", err)
 	}
@@ -103,7 +141,13 @@ func (m *Manager) getLetsEncryptTLSConfig(domains []string) (*tls.Config, error)
 		Email:      m.config.LetsEncrypt.Email,
 	}
 
-	return m.certManager.TLSConfig(), nil
+	tlsConfig := m.certManager.TLSConfig()
+	if strings.EqualFold(m.config.MinVersion, "TLS1.3") {
+		tlsConfig.MinVersion = tls.VersionTLS13
+	} else {
+		tlsConfig.MinVersion = tls.VersionTLS12
+	}
+	return tlsConfig, nil
 }
 
 // GetHTTPHandler returns HTTP handler for ACME challenges
@@ -114,12 +158,59 @@ func (m *Manager) GetHTTPHandler(fallback http.Handler) http.Handler {
 	return fallback
 }
 
+// RenewCertificates asks autocert to refresh managed certificates that have reached its renewal window.
+func (m *Manager) RenewCertificates(ctx context.Context, domains []string) error {
+	m.mu.RLock()
+	manager := m.certManager
+	m.mu.RUnlock()
+	if manager == nil {
+		return nil
+	}
+	for _, domain := range domains {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if strings.TrimSpace(domain) == "" {
+			continue
+		}
+		if _, err := manager.GetCertificate(&tls.ClientHelloInfo{ServerName: domain}); err != nil {
+			return fmt.Errorf("renew certificate for %s: %w", domain, err)
+		}
+	}
+	return nil
+}
+
 // findExistingCerts looks for existing certificates (e.g., from certbot)
 func (m *Manager) findExistingCerts(domains []string) (certPath, keyPath string) {
-	// Check /etc/letsencrypt/live first
+	cert := "/etc/letsencrypt/live/domain/fullchain.pem"
+	key := "/etc/letsencrypt/live/domain/privkey.pem"
+	if fileExists(cert) && fileExists(key) {
+		return cert, key
+	}
+	// System certbot FQDN locations precede app-managed certificates.
 	for _, domain := range domains {
 		cert := filepath.Join("/etc/letsencrypt/live", domain, "fullchain.pem")
 		key := filepath.Join("/etc/letsencrypt/live", domain, "privkey.pem")
+		if fileExists(cert) && fileExists(key) {
+			return cert, key
+		}
+	}
+	for _, domain := range domains {
+		if m.config.ConfigDir == "" {
+			break
+		}
+		cert := filepath.Join(m.config.ConfigDir, "ssl", "letsencrypt", domain, "fullchain.pem")
+		key := filepath.Join(m.config.ConfigDir, "ssl", "letsencrypt", domain, "privkey.pem")
+		if fileExists(cert) && fileExists(key) {
+			return cert, key
+		}
+	}
+	for _, domain := range domains {
+		if m.config.ConfigDir == "" {
+			break
+		}
+		cert := filepath.Join(m.config.ConfigDir, "ssl", "local", domain, "cert.pem")
+		key := filepath.Join(m.config.ConfigDir, "ssl", "local", domain, "key.pem")
 		if fileExists(cert) && fileExists(key) {
 			return cert, key
 		}
@@ -193,7 +284,7 @@ func (cs *ChallengeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) boo
 	}
 
 	w.Header().Set("Content-Type", "text/plain")
-	w.Write([]byte(auth))
+	_, _ = w.Write([]byte(auth))
 	return true
 }
 

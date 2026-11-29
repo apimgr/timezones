@@ -112,6 +112,5 @@ $RECYCLE.BIN/
 *.test
 *.out
 go.work
-
-#!! ERROR: nodejs is undefined. Use list command to see defined gitignore types !!#
-
+/binaries/
+/releases/

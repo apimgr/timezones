@@ -1,0 +1,14 @@
+# The apimgr maintainers review all repository changes.
+* @apimgr
+
+# Workflow and deployment changes require maintainer review.
+.github/workflows/ @apimgr
+.github/SECURITY.md @apimgr
+docker/ @apimgr
+
+# Security-sensitive implementation areas.
+src/auth/ @apimgr
+src/security/ @apimgr
+src/ssl/ @apimgr
+src/server/ @apimgr
+src/update/ @apimgr

@@ -1,0 +1,166 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: CI-${{ forgejo.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    if: forgejo.event_name != 'schedule'
+    runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/go:latest
+      options: "--user 0:0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: go vet ./...
+      - run: staticcheck ./...
+      - run: if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh; fi
+
+  secret-scan:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Determine scan range
+        id: range
+        run: |
+          BASE=""; HEAD=""
+          if [ "${{ forgejo.event_name }}" = "push" ] && [ "${{ forgejo.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            BASE="${{ forgejo.event.before }}"; HEAD="${{ forgejo.sha }}"
+          elif [ "${{ forgejo.event_name }}" = "pull_request" ]; then
+            BASE="${{ forgejo.event.pull_request.base.sha }}"; HEAD="${{ forgejo.event.pull_request.head.sha }}"
+          fi
+          echo "base=$BASE" >> "$FORGEJO_OUTPUT"
+          echo "head=$HEAD" >> "$FORGEJO_OUTPUT"
+      - name: Scan for secrets (truffleHog)
+        uses: trufflesecurity/trufflehog@b2b0a92070f206ab7b5a1105d82a7f2f48d92341  # v3.99.0
+        with:
+          base: ${{ steps.range.outputs.base }}
+          head: ${{ steps.range.outputs.head }}
+          extra_args: --results=${{ steps.range.outputs.base == '' && 'verified' || 'verified,unknown' }} --exclude-paths=.github/trufflehog-exclude.txt
+
+  workflow-policy:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Enforce workflow policy
+        run: |
+          set -e
+          if grep -RniE '^[[:space:]]*pull_request_target:' .github/workflows/ .gitea/workflows/ .forgejo/workflows/ 2>/dev/null; then
+            echo "::error::pull_request_target is forbidden for untrusted code paths"
+            exit 1
+          fi
+          bad=$(grep -rhnE '^[[:space:]]*-?[[:space:]]*uses:' .github/workflows/ .gitea/workflows/ .forgejo/workflows/ 2>/dev/null | grep -vE 'uses:[[:space:]]*\./|@[0-9a-f]{40}([[:space:]]|$)' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::All third-party actions must be pinned to a 40-char commit SHA"
+            echo "$bad"
+            exit 1
+          fi
+
+  test:
+    if: forgejo.event_name != 'schedule'
+    runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/go:latest
+      options: "--user 0:0"
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Run tests with coverage
+        run: |
+          mkdir -p "/tmp/${{ forgejo.repository_owner }}"
+          COVDIR=$(mktemp -d "/tmp/${{ forgejo.repository_owner }}/$(basename "${{ forgejo.repository }}")-XXXXXX")
+          echo "COVDIR=$COVDIR" >> "$FORGEJO_ENV"
+          go test -cover -coverprofile="$COVDIR/coverage.out" ./...
+      - name: Enforce coverage threshold
+        run: |
+          THRESHOLD=60
+          PCT=$(go tool cover -func="$COVDIR/coverage.out" | awk '/^total:/ {gsub("%","",$3); print int($3)}')
+          if [ "$PCT" -lt "$THRESHOLD" ]; then
+            echo "::error::coverage $PCT% < threshold $THRESHOLD%"
+            exit 1
+          fi
+
+  build:
+    if: forgejo.event_name != 'schedule'
+    needs: [lint, test]
+    runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/go:latest
+      options: "--user 0:0"
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: go build -buildvcs=false ./...
+
+  vuln-scan:
+    runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/go:latest
+      options: "--user 0:0"
+    env:
+      GOFLAGS: -buildvcs=false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: govulncheck ./...
+
+  image-scan:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Build image for scanning
+        if: hashFiles('docker/Dockerfile') != ''
+        run: |
+          VERSION=$(git rev-parse --short=7 HEAD)
+          COMMIT_ID="$VERSION"
+          BUILD_EPOCH=$(date -u +%s)
+          BUILD_DATE=$(date -u -d "@${BUILD_EPOCH}" +'%Y-%m-%dT%H:%M:%SZ')
+          if [ -f site.txt ]; then OFFICIAL_SITE=$(cat site.txt); else OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
+          docker buildx build --load -t local/scan-target:ci -f docker/Dockerfile \
+            --build-arg VERSION="$VERSION" --build-arg COMMIT_ID="$COMMIT_ID" \
+            --build-arg BUILD_EPOCH="$BUILD_EPOCH" --build-arg BUILD_DATE="$BUILD_DATE" \
+            --build-arg OFFICIAL_SITE="$OFFICIAL_SITE" \
+            --label "maintainer=apimgr" \
+            --label "org.opencontainers.image.vendor=apimgr" \
+            --label "org.opencontainers.image.authors=apimgr" \
+            --label "org.opencontainers.image.title=timezones" \
+            --label "org.opencontainers.image.base.name=timezones" \
+            --label "org.opencontainers.image.description=timezones - Timezones provides a comprehensive reference dataset of world timezones through a versioned REST API, GraphQL endpoint, and web interface." \
+            --label "org.opencontainers.image.licenses=MIT" \
+            --label "org.opencontainers.image.created=$BUILD_DATE" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.schema-version=$VERSION" \
+            --label "org.opencontainers.image.revision=$COMMIT_ID" \
+            --label "org.opencontainers.image.url=https://github.com/apimgr/timezones" \
+            --label "org.opencontainers.image.source=https://github.com/apimgr/timezones" \
+            --label "org.opencontainers.image.documentation=https://github.com/apimgr/timezones" \
+            --label "org.opencontainers.image.vcs-type=Git" \
+            --label "com.github.containers.toolbox=false" .
+          IMAGE=local/scan-target:ci ./tests/image.sh
+      - name: Scan image (Trivy)
+        if: hashFiles('docker/Dockerfile') != ''
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.70.0 image --exit-code 1 --severity CRITICAL,HIGH local/scan-target:ci

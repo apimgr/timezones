@@ -3,12 +3,15 @@
 # =============================================================================
 FROM casjaysdev/go:latest AS builder
 
-ARG TARGETARCH
-ARG VERSION=dev
-ARG BUILD_DATE
-ARG VCS_REF
+RUN apk add --no-cache git bash
 
-WORKDIR /build
+ARG TARGETARCH
+ARG VERSION=devel
+ARG BUILD_EPOCH
+ARG COMMIT_ID
+ARG OFFICIAL_SITE
+
+WORKDIR /app
 
 # Copy go.mod first for layer caching
 COPY go.mod go.sum ./
@@ -17,8 +20,8 @@ RUN go mod download
 # Copy source and build
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -buildvcs=false -trimpath \
-    -ldflags "-s -w -X 'main.Version=${VERSION}' -X 'main.Commit=${VCS_REF}' -X 'main.BuildDate=${BUILD_DATE}'" \
-    -o /app ./src
+    -ldflags "-s -w -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}'" \
+    -o /app/binary/timezones ./src
 
 # =============================================================================
 # Runtime Stage - Minimal Alpine image
@@ -26,23 +29,26 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -buildvcs=false -trim
 FROM alpine:latest
 
 # ARGs for build-time values (set by docker build --build-arg)
-ARG VERSION=dev
+ARG VERSION=devel
 ARG BUILD_DATE
-ARG VCS_REF
+ARG BUILD_EPOCH
+ARG COMMIT_ID
 ARG LICENSE=MIT
 
 # Install required packages including Tor
 RUN apk add --no-cache \
+    git \
     curl \
     bash \
     tini \
-    tor
+    tor \
+    i2pd \
+    tzdata \
+    ca-certificates
 
 # Create directories with proper structure
-RUN mkdir -p /config /data/db /data/logs /data/tor /data/geoip /data/backup
-
 # Copy binary from builder stage (multi-stage build)
-COPY --from=builder /app /usr/local/bin/timezones
+COPY --from=builder /app/binary/timezones /usr/local/bin/timezones
 
 # Copy entrypoint script from ./docker/rootfs/
 COPY docker/rootfs/ /
@@ -53,10 +59,9 @@ COPY docker/Dockerfile /root/Dockerfile
 # Make all binaries/scripts in /usr/local/bin executable (755)
 RUN chmod 755 /usr/local/bin/*
 
-# Set environment
-ENV MODE=development \
-    TZ=America/New_York \
-    ENABLE_TOR=true
+# Set environment. Production mode is the binary default.
+ENV TZ=America/New_York \
+    DATABASE_DIR=/data/db/sqlite
 
 # Expose internal port (always 80)
 EXPOSE 80
@@ -65,8 +70,8 @@ EXPOSE 80
 STOPSIGNAL SIGRTMIN+3
 
 # Check the application's HTTP health endpoint.
-HEALTHCHECK --start-period=30s --interval=30s --timeout=5s --retries=3 \
-    CMD ["/usr/local/bin/timezones", "--status", "--port", "80"]
+HEALTHCHECK --start-period=10m --interval=5m --timeout=15s --retries=3 \
+    CMD ["/usr/local/bin/timezones", "--status"]
 
 # Use tini as init with signal propagation
 # -p SIGTERM: propagate SIGTERM to child processes

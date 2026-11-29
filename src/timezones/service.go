@@ -147,7 +147,6 @@ func (s *Service) GetStats() map[string]interface{} {
 	}
 }
 
-
 func cloneTimezones(source []Timezone) []Timezone {
 	cloned := make([]Timezone, len(source))
 	copy(cloned, source)

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -88,7 +89,7 @@ func TestInstallUninstallUnsupported(t *testing.T) {
 }
 
 // TestInstallSystemd verifies the generated unit file content, the created
-// data/log/config directories, and that daemon-reload/enable are invoked
+// data/log/config directories, and that daemon-reload/enable/start are invoked
 // via runCommand rather than a real systemctl.
 func TestInstallSystemd(t *testing.T) {
 	root := withTestSysRoot(t)
@@ -113,7 +114,11 @@ func TestInstallSystemd(t *testing.T) {
 	binaryPath := filepath.Join(root, "/usr/local/bin/timezones")
 	for _, want := range []string{
 		"ExecStart=" + binaryPath,
-		"ReadWritePaths=/var/lib/apimgr/timezones /var/log/apimgr/timezones /etc/apimgr/timezones",
+		"ExecStartPre=+/usr/bin/install -d -m 0755",
+		"ReadWritePaths=-/var/lib/apimgr/timezones",
+		"ReadWritePaths=-/var/cache/apimgr/timezones",
+		"ReadWritePaths=-/var/log/apimgr/timezones",
+		"ProtectSystem=true",
 		"[Install]",
 	} {
 		if !strings.Contains(string(content), want) {
@@ -123,6 +128,8 @@ func TestInstallSystemd(t *testing.T) {
 
 	for _, dir := range []string{
 		"/var/lib/apimgr/timezones",
+		"/var/cache/apimgr/timezones",
+		"/var/run/apimgr/timezones",
 		"/var/log/apimgr/timezones",
 		"/etc/apimgr/timezones",
 	} {
@@ -132,18 +139,29 @@ func TestInstallSystemd(t *testing.T) {
 		}
 	}
 
-	wantCalls := []string{"systemctl daemon-reload", "systemctl enable timezones"}
+	wantCalls := []string{"systemctl daemon-reload", "systemctl enable timezones", "systemctl start timezones"}
 	if strings.Join(*calls, "|") != strings.Join(wantCalls, "|") {
 		t.Errorf("runCommand calls = %v, want %v", *calls, wantCalls)
 	}
 
 	// Uninstall should remove the unit file and issue stop/disable/reload.
 	*calls = nil
+	if err := os.MkdirAll(filepath.Join(root, "/var/lib/apimgr/timezones"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "/etc/apimgr/timezones"), 0755); err != nil {
+		t.Fatal(err)
+	}
 	if err := Uninstall(); err != nil {
 		t.Fatalf("Uninstall() unexpected error: %v", err)
 	}
 	if _, err := os.Stat(servicePath); !os.IsNotExist(err) {
 		t.Errorf("expected service file removed, stat err = %v", err)
+	}
+	for _, dir := range []string{"/var/lib/apimgr/timezones", "/etc/apimgr/timezones"} {
+		if _, err := os.Stat(filepath.Join(root, dir)); !os.IsNotExist(err) {
+			t.Errorf("expected application path %s removed, stat err = %v", dir, err)
+		}
 	}
 	wantUninstall := []string{"systemctl stop timezones", "systemctl disable timezones", "systemctl daemon-reload"}
 	if strings.Join(*calls, "|") != strings.Join(wantUninstall, "|") {
@@ -153,6 +171,46 @@ func TestInstallSystemd(t *testing.T) {
 	// Uninstalling again (file already gone) must not error.
 	if err := Uninstall(); err != nil {
 		t.Errorf("second Uninstall() unexpected error: %v", err)
+	}
+}
+
+func TestInstallOpenRC(t *testing.T) {
+	root := withTestSysRoot(t)
+	calls := stubRunCommand(t, nil)
+	stubDetect(t, ServiceOpenRC)
+
+	if err := Install(); err != nil {
+		t.Fatalf("Install() unexpected error: %v", err)
+	}
+	servicePath := filepath.Join(root, "/etc/init.d/timezones")
+	content, err := os.ReadFile(servicePath)
+	if err != nil {
+		t.Fatalf("OpenRC service file not written: %v", err)
+	}
+	for _, want := range []string{
+		"#!/sbin/openrc-run",
+		`command="` + filepath.Join(root, "/usr/local/bin/timezones") + `"`,
+		"pidfile=\"/var/run/apimgr-timezones.pid\"",
+		"command_background=true",
+		"retry=\"TERM/15/KILL/5\"",
+		"checkpath -d -m 0755 -o timezones:timezones /var/log/apimgr/timezones",
+	} {
+		if !strings.Contains(string(content), want) {
+			t.Errorf("OpenRC service file missing %q\ngot:\n%s", want, content)
+		}
+	}
+	if info, err := os.Stat(servicePath); err != nil || info.Mode().Perm() != 0755 {
+		t.Errorf("OpenRC service permissions = %v, %v; want 0755", info, err)
+	}
+	wantCalls := []string{"rc-update add timezones default", "rc-service timezones start"}
+	if strings.Join(*calls, "|") != strings.Join(wantCalls, "|") {
+		t.Errorf("runCommand calls = %v, want %v", *calls, wantCalls)
+	}
+	if err := Uninstall(); err != nil {
+		t.Fatalf("Uninstall() unexpected error: %v", err)
+	}
+	if _, err := os.Stat(servicePath); !os.IsNotExist(err) {
+		t.Errorf("expected OpenRC service removed, stat err = %v", err)
 	}
 }
 
@@ -232,8 +290,8 @@ func TestInstallRunit(t *testing.T) {
 	if _, err := os.Lstat(linkPath); !os.IsNotExist(err) {
 		t.Errorf("expected symlink removed, stat err = %v", err)
 	}
-	if len(*calls) == 0 || (*calls)[len(*calls)-1] != "sv stop timezones" {
-		t.Errorf("expected a final 'sv stop timezones' call, got %v", *calls)
+	if len(*calls) == 0 || (*calls)[len(*calls)-1] != "sv down timezones" {
+		t.Errorf("expected a final 'sv down timezones' call, got %v", *calls)
 	}
 }
 
@@ -253,17 +311,17 @@ func TestInstallLaunchd(t *testing.T) {
 		t.Fatalf("Install() unexpected error: %v", err)
 	}
 
-	plistPath := filepath.Join(root, "/Library/LaunchDaemons/com.apimgr.timezones.plist")
+	plistPath := filepath.Join(root, "/Library/LaunchDaemons/io.github.apimgr.timezones.plist")
 	content, err := os.ReadFile(plistPath)
 	if err != nil {
 		t.Fatalf("plist not written: %v", err)
 	}
 	binaryPath := filepath.Join(root, "/usr/local/bin/timezones")
 	for _, want := range []string{
-		"<string>com.apimgr.timezones</string>",
+		"<string>io.github.apimgr.timezones</string>",
 		"<string>" + binaryPath + "</string>",
-		"error.log",
-		"output.log",
+		"stderr.log",
+		"stdout.log",
 	} {
 		if !strings.Contains(string(content), want) {
 			t.Errorf("plist missing %q\ngot:\n%s", want, content)
@@ -307,7 +365,8 @@ func TestInstallBSDRC(t *testing.T) {
 	binaryPath := filepath.Join(root, "/usr/local/bin/timezones")
 	for _, want := range []string{
 		`name="timezones"`,
-		`command="` + binaryPath + `"`,
+		`command="/usr/sbin/daemon"`,
+		`command_args="-P ${pidfile} -r -f ` + binaryPath + `"`,
 		"PROVIDE: timezones",
 	} {
 		if !strings.Contains(string(content), want) {
@@ -321,8 +380,74 @@ func TestInstallBSDRC(t *testing.T) {
 	if _, err := os.Stat(rcPath); !os.IsNotExist(err) {
 		t.Errorf("expected rc.d script removed, stat err = %v", err)
 	}
-	if len(*calls) == 0 || (*calls)[len(*calls)-1] != "service timezones stop" {
-		t.Errorf("expected a final 'service timezones stop' call, got %v", *calls)
+	if len(*calls) < 2 || (*calls)[len(*calls)-2] != "service timezones stop" || (*calls)[len(*calls)-1] != "sysrc timezones_enable=NO" {
+		t.Errorf("expected BSD stop and disable calls, got %v", *calls)
+	}
+}
+
+func TestInstallSysV(t *testing.T) {
+	root := withTestSysRoot(t)
+	if err := os.MkdirAll(filepath.Join(root, "/etc/init.d"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	calls := stubRunCommand(t, nil)
+	stubDetect(t, ServiceSysV)
+	oldLookPath := serviceLookPath
+	serviceLookPath = func(name string) (string, error) {
+		if name == "update-rc.d" {
+			return "/usr/sbin/update-rc.d", nil
+		}
+		return "", errors.New("not found")
+	}
+	t.Cleanup(func() { serviceLookPath = oldLookPath })
+	if err := Install(); err != nil {
+		t.Fatalf("Install(): %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(root, "/etc/init.d/timezones"))
+	if err != nil {
+		t.Fatalf("read SysV script: %v", err)
+	}
+	for _, want := range []string{"### BEGIN INIT INFO", "DAEMON=" + filepath.Join(root, "/usr/local/bin/timezones"), "PIDFILE=/var/run/apimgr-timezones.pid", "start-stop-daemon --start", "--retry 30"} {
+		if !strings.Contains(string(content), want) {
+			t.Errorf("SysV script missing %q", want)
+		}
+	}
+	if !reflect.DeepEqual(*calls, []string{"update-rc.d timezones defaults", "service timezones start"}) {
+		t.Fatalf("install commands = %v", *calls)
+	}
+}
+
+func TestInstallS6(t *testing.T) {
+	root := withTestSysRoot(t)
+	oldScandir := s6ScannerDirectory
+	s6ScannerDirectory = func() (string, bool) { return "/run/service", true }
+	t.Cleanup(func() { s6ScannerDirectory = oldScandir })
+	calls := stubRunCommand(t, nil)
+	if err := installS6(); err != nil {
+		t.Fatalf("installS6(): %v", err)
+	}
+	base := filepath.Join(root, "/etc/s6/sv/timezones")
+	run, err := os.ReadFile(filepath.Join(base, "run"))
+	if err != nil {
+		t.Fatalf("read s6 run: %v", err)
+	}
+	if !strings.Contains(string(run), "exec "+filepath.Join(root, "/usr/local/bin/timezones")) {
+		t.Fatalf("s6 run script = %q", run)
+	}
+	logRun, err := os.ReadFile(filepath.Join(base, "log/run"))
+	if err != nil {
+		t.Fatalf("read s6 log run: %v", err)
+	}
+	if !strings.Contains(string(logRun), "s6-log n10 s1000000") {
+		t.Fatalf("s6 log script = %q", logRun)
+	}
+	link := filepath.Join(root, "/run/service/timezones")
+	target, err := os.Readlink(link)
+	if err != nil || target != base {
+		t.Fatalf("s6 link target = %q, %v; want %q", target, err, base)
+	}
+	if !reflect.DeepEqual(*calls, []string{"s6-svscanctl -a " + filepath.Join(root, "/run/service")}) {
+		t.Fatalf("s6 commands = %v", *calls)
 	}
 }
 
@@ -337,8 +462,8 @@ func TestInstallWindows(t *testing.T) {
 	if err := Install(); err != nil {
 		t.Fatalf("Install() unexpected error: %v", err)
 	}
-	if len(*calls) != 1 || !strings.HasPrefix((*calls)[0], "sc.exe create timezones") {
-		t.Errorf("runCommand calls = %v, want a single sc.exe create call", *calls)
+	if len(*calls) != 4 || !strings.HasPrefix((*calls)[0], "sc.exe create timezones") || !strings.HasPrefix((*calls)[1], "sc.exe config timezones obj= NT SERVICE\\timezones") || !strings.HasPrefix((*calls)[2], "icacls ") || (*calls)[3] != "sc.exe start timezones" {
+		t.Errorf("runCommand calls = %v, want create/configure/secure/start sequence", *calls)
 	}
 
 	binaryPath := GetBinaryPath()
@@ -373,11 +498,17 @@ func TestInstallWindowsCreateError(t *testing.T) {
 }
 
 // TestUninstallWindowsDeleteError verifies Uninstall surfaces an error when
-// sc.exe delete fails, even though the preceding stop call's error is
-// ignored.
+// sc.exe delete fails after the service stops successfully.
 func TestUninstallWindowsDeleteError(t *testing.T) {
 	withTestSysRoot(t)
-	stubRunCommand(t, errors.New("not found"))
+	oldRun := runCommand
+	runCommand = func(name string, args ...string) error {
+		if len(args) > 0 && args[0] == "delete" {
+			return errors.New("delete denied")
+		}
+		return nil
+	}
+	t.Cleanup(func() { runCommand = oldRun })
 	stubDetect(t, ServiceWindows)
 
 	err := Uninstall()
@@ -394,7 +525,7 @@ func TestUninstallWindowsDeleteError(t *testing.T) {
 // default branch, all via the stubbed runCommand/detectFn so no real
 // service manager is ever invoked.
 func TestStartStopRestartReloadDispatch(t *testing.T) {
-	types := []ServiceType{ServiceSystemd, ServiceRunit, ServiceLaunchd, ServiceWindows, ServiceBSDRC, ServiceUnknown}
+	types := []ServiceType{ServiceSystemd, ServiceOpenRC, ServiceRunit, ServiceLaunchd, ServiceWindows, ServiceBSDRC, ServiceS6, ServiceSysV, ServiceUnknown}
 
 	for _, st := range types {
 		t.Run(serviceTypeName(st), func(t *testing.T) {
@@ -436,6 +567,8 @@ func serviceTypeName(st ServiceType) string {
 	switch st {
 	case ServiceSystemd:
 		return "systemd"
+	case ServiceOpenRC:
+		return "openrc"
 	case ServiceRunit:
 		return "runit"
 	case ServiceLaunchd:
@@ -444,6 +577,10 @@ func serviceTypeName(st ServiceType) string {
 		return "windows"
 	case ServiceBSDRC:
 		return "bsdrc"
+	case ServiceS6:
+		return "s6"
+	case ServiceSysV:
+		return "sysv"
 	default:
 		return "unknown"
 	}

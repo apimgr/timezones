@@ -1,0 +1,735 @@
+{{define "about"}}
+<header class="page-header">
+    <h1 class="page-title">{{.Title}}</h1>
+    <p class="page-lead">{{.Description}}</p>
+</header>
+<section class="section-card" aria-labelledby="about-project-details">
+    <h2 id="about-project-details">{{t "about.project_details"}}</h2>
+    <p>{{.Body}}</p>
+    <dl>
+        <div><dt>{{t "about.application"}}</dt><dd>{{.AppName}}</dd></div>
+        <div><dt>{{t "common.version"}}</dt><dd>{{.Version}}</dd></div>
+        <div><dt>{{t "client.build_date"}}</dt><dd>{{.BuildDate}}</dd></div>
+        <div><dt>{{t "common.license"}}</dt><dd>MIT</dd></div>
+        <div><dt>{{t "common.source"}}</dt><dd><a href="https://github.com/apimgr/timezones">github.com/apimgr/timezones</a></dd></div>
+    </dl>
+    <h3>{{t "about.data_attribution"}}</h3>
+    <p>{{t "about.dataset_attribution"}} <a href="https://github.com/dmfilipenko/timezones.json">dmfilipenko/timezones.json</a>.</p>
+    <p><a href="https://db-ip.com/">IP Geolocation by DB-IP</a></p>
+    <p>{{t "about.license_details"}} <a href="https://github.com/apimgr/timezones/blob/main/LICENSE.md">{{t "common.license"}}</a>.</p>
+</section>
+<section class="section-card" aria-labelledby="about-features">
+    <h2 id="about-features">{{t "about.features"}}</h2>
+    <ul>
+        <li>{{t "about.feature_dataset"}}</li>
+        <li>{{t "about.feature_search"}}</li>
+        <li>{{t "about.feature_current_time"}}</li>
+        <li>{{t "about.feature_rest"}}</li>
+        <li>{{t "about.feature_graphql"}}</li>
+        <li>{{t "about.feature_web"}}</li>
+        <li>{{t "about.feature_cli"}}</li>
+    </ul>
+    <h3>{{t "about.project_links"}}</h3>
+    <ul>
+        <li><a href="https://github.com/apimgr/timezones">{{t "common.source"}}</a></li>
+        <li><a href="https://apimgr-timezones.readthedocs.io/en/latest/">{{t "about.documentation"}}</a></li>
+        <li><a href="https://github.com/apimgr/timezones/blob/main/LICENSE.md">{{t "common.license"}}</a></li>
+    </ul>
+</section>
+{{operatorHTML "about"}}
+{{end}}
+
+{{define "mcp-help"}}
+<nav class="breadcrumb" aria-label="{{t "nav.breadcrumb"}}"><a href="{{path $.BaseURL "/server/help"}}">← {{t "nav.help"}}</a></nav>
+<header class="page-header">
+    <h1 class="page-title">{{t "mcp.title"}}</h1>
+    <p class="page-lead">{{t "mcp.description"}}</p>
+</header>
+<section class="section-card" id="overview" aria-labelledby="mcp-overview-title">
+    <h2 id="mcp-overview-title">{{t "mcp.title"}}</h2>
+    <p>{{t "mcp.overview_body"}}</p>
+</section>
+<section class="section-card" id="endpoint" aria-labelledby="mcp-endpoint-title">
+    <h2 id="mcp-endpoint-title">{{t "mcp.endpoint"}}</h2>
+    <div class="code-block"><pre><code class="code-content copy-value">{{.MCPURL}}</code></pre><button class="copy-btn" type="button" data-copy="{{.MCPURL}}" data-copied-label="{{t "common.copied"}}"><span class="copy-icon" aria-hidden="true">⧉</span><span class="copy-text" aria-live="polite">{{t "common.copy"}}</span></button></div>
+    <p>{{t "mcp.aliases"}} {{range $i, $alias := .MCPAliases}}{{if $i}}, {{end}}<code class="copy-value">{{$alias}}</code>{{end}}</p>
+</section>
+<section class="section-card" id="authentication" aria-labelledby="mcp-auth-title">
+    <h2 id="mcp-auth-title">{{t "mcp.authentication"}}</h2>
+    <p>{{t "mcp.authorization"}}</p>
+</section>
+<section class="section-card" id="connect" aria-labelledby="mcp-connect-title">
+    <h2 id="mcp-connect-title">{{t "mcp.connect"}}</h2>
+    <div class="code-block"><pre><code>claude mcp add --transport http timezones {{.MCPURL}} --header "Authorization: Bearer $MCP_TOKEN"</code></pre><button class="copy-btn" type="button" data-copy="claude mcp add --transport http timezones {{.MCPURL}} --header &quot;Authorization: Bearer $MCP_TOKEN&quot;" data-copied-label="{{t "common.copied"}}"><span class="copy-icon" aria-hidden="true">⧉</span><span class="copy-text" aria-live="polite">{{t "common.copy"}}</span></button></div>
+    <p>{{t "mcp.generic_client"}}</p>
+    <div class="code-block"><pre><code>{"mcpServers":{"timezones":{"type":"http","url":"{{.MCPURL}}","headers":{"Authorization":"Bearer $MCP_TOKEN"}}}}</code></pre><button class="copy-btn" type="button" data-copy="{&quot;mcpServers&quot;:{&quot;timezones&quot;:{&quot;type&quot;:&quot;http&quot;,&quot;url&quot;:&quot;{{.MCPURL}}&quot;,&quot;headers&quot;:{&quot;Authorization&quot;:&quot;Bearer $MCP_TOKEN&quot;}}}}" data-copied-label="{{t "common.copied"}}"><span class="copy-icon" aria-hidden="true">⧉</span><span class="copy-text" aria-live="polite">{{t "common.copy"}}</span></button></div>
+    <p>{{t "mcp.verify"}}</p>
+    <div class="code-block"><pre><code>curl -q -LSsf -X POST '{{.MCPURL}}' -H "Authorization: Bearer $MCP_TOKEN" -H 'Content-Type: application/json' -H 'Accept: application/json' -H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/list' --data '{"jsonrpc":"2.0","id":1,"method":"tools/list","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}'</code></pre><button class="copy-btn" type="button" data-copy="curl -q -LSsf -X POST '{{.MCPURL}}' -H &quot;Authorization: Bearer $MCP_TOKEN&quot; -H 'Content-Type: application/json' -H 'Accept: application/json' -H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/list' --data '{&quot;jsonrpc&quot;:&quot;2.0&quot;,&quot;id&quot;:1,&quot;method&quot;:&quot;tools/list&quot;,&quot;_meta&quot;:{&quot;io.modelcontextprotocol/protocolVersion&quot;:&quot;2026-07-28&quot;}}'" data-copied-label="{{t "common.copied"}}"><span class="copy-icon" aria-hidden="true">⧉</span><span class="copy-text" aria-live="polite">{{t "common.copy"}}</span></button></div>
+</section>
+<section class="section-card" id="tools" aria-labelledby="mcp-tools-title">
+    <h2 id="mcp-tools-title">{{t "mcp.tools"}}</h2>
+    <p>{{t "mcp.tools_description"}}</p>
+    {{if .MCPOperator}}<p>{{t "mcp.operator_tools"}}</p>{{end}}
+    <div class="table-wrapper"><table class="data-table"><caption>{{t "mcp.tools"}}</caption><thead><tr><th scope="col">{{t "mcp.tool_name"}}</th><th scope="col">{{t "mcp.tool_description"}}</th></tr></thead><tbody>
+        {{range .MCPTools}}<tr><td><code>{{.Name}}</code></td><td>{{markdown .Description}}</td></tr>{{end}}
+    </tbody></table></div>
+</section>
+<section class="section-card" id="limits" aria-labelledby="mcp-limits-title">
+    <h2 id="mcp-limits-title">{{t "mcp.limits"}}</h2>
+    <p>{{t "mcp.limits_description"}}</p>
+    <p><a href="{{.OpenAPIPageURL}}">{{t "help.swagger_ui"}}</a></p>
+</section>
+<section class="section-card" id="troubleshooting" aria-labelledby="mcp-troubleshooting-title">
+    <h2 id="mcp-troubleshooting-title">{{t "mcp.troubleshooting"}}</h2>
+    <div class="table-wrapper"><table class="data-table"><thead><tr><th scope="col">{{t "mcp.status"}}</th><th scope="col">{{t "mcp.cause"}}</th><th scope="col">{{t "mcp.fix"}}</th></tr></thead><tbody>
+        <tr><td>400</td><td>{{t "mcp.bad_request"}}</td><td>{{t "mcp.bad_request_fix"}}</td></tr>
+        <tr><td>401</td><td>{{t "mcp.unauthorized"}}</td><td>{{t "mcp.unauthorized_fix"}}</td></tr>
+        <tr><td>403</td><td>{{t "mcp.forbidden"}}</td><td>{{t "mcp.forbidden_fix"}}</td></tr>
+        <tr><td>405</td><td>{{t "mcp.method"}}</td><td>{{t "mcp.method_fix"}}</td></tr>
+    </tbody></table></div>
+</section>
+<section class="section-card" id="project" aria-labelledby="mcp-project-title">
+    <h2 id="mcp-project-title">{{t "mcp.project"}}</h2>
+    {{markdown .MCPProject}}
+</section>
+{{end}}
+
+{{define "help"}}
+<header class="page-header">
+    <h1 class="page-title">{{.Title}}</h1>
+    <p class="page-lead">{{.Description}}</p>
+</header>
+<section class="section-card" aria-labelledby="help-getting-started">
+    <h2 id="help-getting-started">{{t "help.getting_started"}}</h2>
+    <p>{{.Body}}</p>
+    <p>{{t "help.search_example"}}</p>
+    <pre class="code-block"><code>curl -q -LSsf '{{.SearchURL}}'</code></pre>
+    <p>{{t "help.list_example"}} <a href="{{.ListURL}}">{{.ListURL}}</a>.</p>
+    <p>{{t "help.current_time_example"}} <a href="{{.CurrentTimeURL}}">{{.CurrentTimeURL}}</a>.</p>
+</section>
+<section class="section-card" aria-labelledby="help-features">
+    <h2 id="help-features">{{t "home.explore"}}</h2>
+    <p><a href="{{path .BaseURL "/timezones"}}">{{t "home.browse"}}</a> · <a href="{{path .BaseURL "/timezones/random"}}">{{t "home.random"}}</a> · <a href="{{path .BaseURL "/stats"}}">{{t "home.view_statistics"}}</a></p>
+</section>
+<section class="section-card" aria-labelledby="more-help">
+    <h2 id="more-help">{{t "help.more"}}</h2>
+    <ul class="hub-list">
+        {{range .HelpPages}}
+        <li class="hub-item"><a class="hub-link" href="{{path $.BaseURL .Path}}"><span class="hub-title">{{.Title}}</span><span class="hub-desc">{{.Description}}</span></a></li>
+        {{end}}
+    </ul>
+</section>
+<section class="section-card" aria-labelledby="help-api-docs">
+    <h2 id="help-api-docs">{{t "help.api_docs"}}</h2>
+    <p>{{t "help.api_docs_description"}}</p>
+    <ul>
+        <li><a href="{{.OpenAPIPageURL}}">{{t "help.swagger_ui"}}</a></li>
+        <li><a href="{{.GraphQLPageURL}}">{{t "help.graphql_explorer"}}</a></li>
+    </ul>
+</section>
+<section class="section-card" aria-labelledby="help-limitations">
+    <h2 id="help-limitations">{{t "help.dataset_notes"}}</h2>
+    <p>{{t "help.static_dataset_note"}}</p>
+    <p>{{t "help.no_dst_forecast_note"}}</p>
+</section>
+{{if and .TorEnabled .TorRunning .OnionAddress}}
+<section class="section-card" id="tor-access" aria-labelledby="help-tor-access">
+    <h2 id="help-tor-access">{{t "overlay.tor_access"}}</h2>
+    <p>{{t "overlay.tor_description"}}</p>
+    <div class="code-block"><pre><code class="code-content">{{.OnionAddress}}</code></pre><button class="copy-btn" type="button" data-copy="{{.OnionAddress}}" data-copied-label="{{t "common.copied"}}"><span class="copy-icon" aria-hidden="true">⧉</span><span class="copy-text" aria-live="polite">{{t "common.copy"}}</span></button></div>
+    <h3>{{t "overlay.how_to_connect"}}</h3>
+    <ol><li>{{t "overlay.tor_step_one"}} <a href="https://www.torproject.org/download/" target="_blank" rel="noopener">Tor Browser</a></li><li>{{t "overlay.tor_step_two"}}</li><li>{{t "overlay.tor_step_three"}}</li></ol>
+    <p>{{t "overlay.tor_note"}}</p>
+</section>
+{{end}}
+{{if and .I2PEnabled .I2PRunning .I2PAddress}}
+<section class="section-card" id="i2p-access" aria-labelledby="help-i2p-access">
+    <h2 id="help-i2p-access">{{t "overlay.i2p_access"}}</h2>
+    <p>{{t "overlay.i2p_description"}}</p>
+    <div class="code-block"><pre><code class="code-content">{{.I2PAddress}}</code></pre><button class="copy-btn" type="button" data-copy="{{.I2PAddress}}" data-copied-label="{{t "common.copied"}}"><span class="copy-icon" aria-hidden="true">⧉</span><span class="copy-text" aria-live="polite">{{t "common.copy"}}</span></button></div>
+    <h3>{{t "overlay.how_to_connect"}}</h3>
+    <ol><li>{{t "overlay.i2p_step_one"}} <a href="https://geti2p.net/en/download" target="_blank" rel="noopener">I2P</a> {{t "overlay.or"}} <a href="https://i2pd.website/" target="_blank" rel="noopener">i2pd</a>.</li><li>{{t "overlay.i2p_step_two"}}</li><li>{{t "overlay.i2p_step_three"}}</li></ol>
+    <p>{{t "overlay.i2p_note"}}</p>
+</section>
+{{end}}
+<section class="section-card" aria-labelledby="help-faq">
+    <h2 id="help-faq">{{t "help.faq"}}</h2>
+    <h3>{{t "help.faq_auth_question"}}</h3>
+    <p>{{t "help.faq_auth_answer"}}</p>
+    <h3>{{t "help.faq_time_question"}}</h3>
+    <p>{{t "help.faq_time_answer"}}</p>
+</section>
+<section class="section-card" aria-labelledby="help-troubleshooting">
+    <h2 id="help-troubleshooting">{{t "help.troubleshooting"}}</h2>
+    <h3>{{t "help.invalid_timezone"}}</h3>
+    <p>{{t "help.invalid_timezone_resolution"}}</p>
+    <h3>{{t "help.search_limit"}}</h3>
+    <p>{{t "help.search_limit_resolution"}}</p>
+</section>
+{{end}}
+
+{{define "privacy"}}
+<header class="page-header">
+    <h1 class="page-title">{{.Title}}</h1>
+    <p class="page-lead">{{.Description}}</p>
+</header>
+<article class="privacy-policy">
+<section class="section-card privacy-summary" id="summary" aria-labelledby="privacy-summary">
+    <h2 id="privacy-summary">{{t "privacy.summary"}}</h2>
+    <p>{{if .Privacy.Data.StoredOnServer}}{{t "privacy.stored_on_server"}}{{else}}{{t "privacy.not_stored_on_server"}}{{end}}</p>
+    {{if .Privacy.Data.Sold}}<p class="alert alert-warning">{{t "privacy.data_sold"}}</p>{{else}}<p>{{t "privacy.data_not_sold"}}</p>{{end}}
+    <p>{{t "privacy.owner_control"}}</p>
+</section>
+<section class="section-card" id="cookies" aria-labelledby="privacy-cookies">
+    <h2 id="privacy-cookies">{{t "privacy.cookies"}}</h2>
+    <h3>{{t "privacy.essential_cookies"}}</h3><p>{{.Privacy.Cookies.Essential.Description}}</p>
+    <h3>{{t "privacy.preference_cookies"}}</h3><p>{{.Privacy.Cookies.Preferences.Description}}</p>
+    <h3>{{t "privacy.analytics_cookies"}}</h3>
+    {{if .Privacy.Tracking.Enabled}}<p>{{.Privacy.Cookies.Analytics.Description}}</p>{{else}}<p>{{t "privacy.no_analytics"}}</p>{{end}}
+    <a class="btn btn-secondary" href="{{path .BaseURL "/server/preferences#privacy"}}">{{t "privacy.manage_preferences"}}</a>
+</section>
+<section class="section-card" id="data-collection" aria-labelledby="privacy-data-collection">
+    <h2 id="privacy-data-collection">{{t "privacy.data_collection"}}</h2><p>{{.Privacy.DataCollection}}</p>
+</section>
+<section class="section-card" id="data-usage" aria-labelledby="privacy-data-usage">
+    <h2 id="privacy-data-usage">{{t "privacy.data_usage_title"}}</h2><p>{{.Privacy.DataUsage}}</p>
+</section>
+<section class="section-card" id="data-security" aria-labelledby="privacy-data-security">
+    <h2 id="privacy-data-security">{{t "privacy.data_security_title"}}</h2><p>{{.Privacy.DataSecurity}}</p>
+</section>
+<section class="section-card" id="data-storage" aria-labelledby="privacy-data-storage">
+    <h2 id="privacy-data-storage">{{t "privacy.data_storage"}}</h2>
+    {{if .Privacy.Data.StoredOnServer}}<p>{{t "privacy.stored_on_server"}}</p>{{else}}<p>{{t "privacy.not_stored_on_server"}}</p>{{end}}
+    <ul>{{range .Privacy.Data.Sharing}}<li><strong>{{.condition}}:</strong> {{.when}} — {{.data}}</li>{{end}}</ul>
+    {{if .Privacy.Data.Sold}}<p>{{t "privacy.data_sold"}}</p>{{else}}<p>{{t "privacy.data_not_sold"}}</p>{{end}}
+</section>
+<section class="section-card" id="data-retention" aria-labelledby="privacy-retention">
+    <h2 id="privacy-retention">{{t "privacy.retention"}}</h2><p>{{.Privacy.Retention.Period}}</p>
+</section>
+<section class="section-card" id="third-parties" aria-labelledby="privacy-third-parties">
+    <h2 id="privacy-third-parties">{{t "privacy.third_parties"}}</h2>
+    {{if .Privacy.ThirdParty.Services}}
+    <div class="table-wrapper"><table class="data-table"><caption>{{t "privacy.third_parties"}}</caption><thead><tr><th scope="col">{{t "privacy.service"}}</th><th scope="col">{{t "privacy.purpose"}}</th><th scope="col">{{t "privacy.data_sent"}}</th><th scope="col">{{t "privacy.policy"}}</th></tr></thead><tbody>
+    {{range .Privacy.ThirdParty.Services}}<tr><td>{{.name}}</td><td>{{.purpose}}</td><td>{{.data_sent}}</td><td><a href="{{.policy_url}}" target="_blank" rel="noopener noreferrer">{{t "privacy.view_policy"}}</a></td></tr>{{end}}
+    </tbody></table></div>
+    {{else}}<p>{{t "privacy.no_third_parties"}}</p>{{end}}
+</section>
+<section class="section-card" id="your-rights" aria-labelledby="privacy-rights">
+    <h2 id="privacy-rights">{{t "privacy.rights"}}</h2>
+    <ul><li>{{t "privacy.rights_access"}}</li>
+    {{if .Privacy.Retention.ExportAvailable}}<li>{{t "privacy.rights_export"}} <code>timezones --maintenance data export --owner &lt;token-prefix&gt;</code></li>{{end}}
+    {{if .Privacy.Retention.DeletionAvailable}}<li>{{t "privacy.rights_delete"}} <code>timezones --maintenance data delete --owner &lt;token-prefix&gt;</code></li>{{end}}
+    <li>{{t "privacy.rights_correction"}}</li>
+    <li><a href="{{path .BaseURL "/server/preferences#privacy"}}">{{t "privacy.manage_preferences"}}</a></li></ul>
+</section>
+{{if .Privacy.Data.Sold}}<section class="section-card" id="ccpa-opt-out" aria-labelledby="privacy-ccpa">
+    <h2 id="privacy-ccpa">{{t "privacy.ccpa"}}</h2>
+    {{if .Privacy.CCPAOptedOut}}<p class="alert alert-success">{{t "privacy.ccpa_opted_out"}}</p><form method="post" action="{{path .BaseURL "/server/ccpa"}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="choice" value="opt-in"><button class="btn btn-secondary" type="submit">{{t "privacy.ccpa_opt_in"}}</button></form>
+    {{else}}<p>{{t "privacy.ccpa_description"}}</p><form method="post" action="{{path .BaseURL "/server/ccpa"}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="choice" value="opt-out"><button class="btn btn-primary" type="submit">{{t "privacy.ccpa_opt_out"}}</button></form>{{end}}
+</section>{{end}}
+{{operatorHTML "privacy"}}
+<section class="section-card" id="contact" aria-labelledby="privacy-contact">
+    <h2 id="privacy-contact">{{t "privacy.contact"}}</h2>
+    {{if .Privacy.DPO.Email}}<p>{{.Privacy.DPO.Name}} <a href="mailto:{{.Privacy.DPO.Email}}">{{.Privacy.DPO.Email}}</a></p>{{else}}<p>{{t "privacy.contact_security"}} <a href="{{path .BaseURL "/server/security"}}">{{t "privacy.security_policy"}}</a>.</p>{{end}}
+</section>
+</article>
+{{end}}
+
+{{define "terms"}}
+{{if operatorHTML "terms"}}
+<header class="page-header">
+    <h1 class="page-title">{{.Title}}</h1>
+    <p class="page-lead">{{.Description}}</p>
+</header>
+{{operatorHTML "terms"}}
+{{else}}
+<header class="page-header">
+    <h1 class="page-title">{{.Title}}</h1>
+    <p class="page-lead">{{.Description}}</p>
+</header>
+<section class="section-card" aria-labelledby="terms-acceptance">
+    <h2 id="terms-acceptance">{{t "terms.acceptance"}}</h2>
+    <p>{{.Body}}</p>
+</section>
+<section class="section-card" aria-labelledby="terms-acceptable-use">
+    <h2 id="terms-acceptable-use">{{t "terms.acceptable_use"}}</h2>
+    <p>{{t "terms.acceptable_use_body"}}</p>
+</section>
+<section class="section-card" aria-labelledby="terms-liability">
+    <h2 id="terms-liability">{{t "terms.liability"}}</h2>
+    <p>{{t "terms.liability_body"}}</p>
+</section>
+<section class="section-card" aria-labelledby="terms-changes">
+    <h2 id="terms-changes">{{t "terms.changes"}}</h2>
+    <p>{{t "terms.changes_body"}}</p>
+</section>
+<section class="section-card" aria-labelledby="terms-governing-law">
+    <h2 id="terms-governing-law">{{t "terms.governing_law"}}</h2>
+    <p>{{t "terms.governing_law_body"}}</p>
+</section>
+{{end}}
+{{end}}
+
+{{define "health"}}
+<header class="health-header">
+    <h1 class="page-title">{{.Health.Project.Name}}</h1>
+    {{with .Health.Project.Tagline}}<p>{{.}}</p>{{end}}
+    {{with .Health.Project.Description}}<p>{{.}}</p>{{end}}
+</header>
+{{$statusClass := "status-warning"}}
+{{$statusIcon := "⚠️"}}
+{{if eq .HealthStatus "healthy"}}{{$statusClass = "status-ok"}}{{$statusIcon = "✅"}}{{end}}
+{{if eq .HealthStatus "restart_required"}}{{$statusIcon = "🔄"}}{{end}}
+{{if eq .HealthStatus "unhealthy"}}{{$statusClass = "status-error"}}{{$statusIcon = "❌"}}{{end}}
+{{if eq .HealthStatus "maintenance"}}{{$statusClass = "status-error"}}{{$statusIcon = "🚧"}}{{end}}
+{{if eq .HealthStatus "shutting_down"}}{{$statusClass = "status-error"}}{{$statusIcon = "🛑"}}{{end}}
+<div class="status-banner {{$statusClass}}" role="status"><span aria-hidden="true">{{$statusIcon}}</span> <span>{{t (printf "health.state_%s" .HealthStatus)}}</span></div>
+<section class="section-card" aria-labelledby="health-version-heading">
+    <h2 id="health-version-heading">{{t "health.section.version"}}</h2>
+    <dl class="info-list">
+        <dt>{{t "common.version"}}</dt><dd><code>{{.Health.Version}}</code></dd>
+        <dt>{{t "health.go_version"}}</dt><dd><code>{{.Health.GoVersion}}</code></dd>
+        <dt>{{t "health.build"}}</dt><dd><code>{{.Health.Build.Commit}}</code>{{if .HealthBuildDate}} (<time datetime="{{.Health.Build.Date}}">{{.HealthBuildDate}}</time>){{end}}</dd>
+    </dl>
+</section>
+<section class="section-card" aria-labelledby="health-runtime-heading">
+    <h2 id="health-runtime-heading">{{t "health.section.runtime"}}</h2>
+    <dl class="info-list">
+        <dt>{{t "health.uptime"}}</dt><dd>{{.HealthFrontendUptime}}</dd>
+        <dt>{{t "health.mode"}}</dt><dd><span class="badge badge-{{.Health.Mode}}">{{.Health.Mode}}</span></dd>
+        <dt>{{t "health.last_checked"}}</dt><dd><time datetime="{{.Health.Timestamp.Format "2006-01-02T15:04:05Z07:00"}}">{{.HealthTimestamp}}</time></dd>
+    </dl>
+</section>
+<section class="section-card" aria-labelledby="health-features-heading">
+    <h2 id="health-features-heading">{{t "health.section.features"}}</h2>
+    <ul class="feature-list">
+        {{range .HealthFeatures}}
+        <li class="feature-{{if eq .State "disabled"}}disabled{{else}}enabled{{end}}">
+            <span>{{if eq .Name "tor"}}🧅 {{else if eq .Name "i2p"}}🔗 {{else if eq .Name "geoip"}}🌍 {{else}}🎛️ {{end}}{{.Label}}: {{t (printf "health.state_%s" .State)}}</span>
+            {{if and (or (eq .Name "tor") (eq .Name "i2p")) (eq .State "healthy")}}
+                {{with (index .Value "hostname")}}
+                <div class="code-block"><code class="code-content">{{.}}</code><button class="copy-btn" type="button" data-copy="{{.}}"><span class="copy-icon" aria-hidden="true">📋</span><span class="copy-text" aria-live="polite">Copy</span></button></div>
+                {{end}}
+            {{end}}
+        </li>
+        {{end}}
+    </ul>
+    <p>{{t "health.records"}}: {{.TimezoneCount}}</p>
+</section>
+<section class="section-card" aria-labelledby="health-checks-heading">
+    <h2 id="health-checks-heading">{{t "health.section.checks"}}</h2>
+    <div class="table-wrapper"><table class="data-table">
+        <thead><tr><th>{{t "health.component"}}</th><th>{{t "health.status"}}</th></tr></thead>
+        <tbody>{{range .HealthChecks}}<tr><td>{{.Label}}</td><td><span class="status status-{{if eq .State "ok"}}ok{{else if eq .State "error"}}error{{else}}warning{{end}}">{{t (printf "health.check_state_%s" .State)}}</span></td></tr>{{end}}</tbody>
+    </table></div>
+</section>
+<section class="section-card" aria-labelledby="health-stats-heading">
+    <h2 id="health-stats-heading">{{t "health.section.stats"}}</h2>
+    <dl class="info-list stats-grid">
+        <dt>{{t "health.stat.requests_total"}}</dt><dd>{{index .HealthFormattedStats "requests_total"}}</dd>
+        <dt>{{t "health.stat.requests_24h"}}</dt><dd>{{index .HealthFormattedStats "requests_24h"}}</dd>
+        <dt>{{t "health.stat.active_connections"}}</dt><dd>{{index .HealthFormattedStats "active_connections"}}</dd>
+    </dl>
+</section>
+{{end}}
+
+{{define "swagger"}}
+<header class="page-header">
+    <h1 class="page-title">{{.Title}}</h1>
+    <p class="page-lead">{{.Description}}</p>
+</header>
+<section class="section-card" aria-labelledby="swagger-interactive-heading">
+    <h2 id="swagger-interactive-heading">{{t "swagger.interactive"}}</h2>
+    <div id="swagger-ui" data-spec-url="{{.OpenAPIURL}}" aria-label="{{t "swagger.interactive"}}"></div>
+    <p><a href="{{.OpenAPIURL}}">{{t "swagger.open_json"}}</a></p>
+</section>
+<noscript><section class="section-card" aria-labelledby="swagger-no-js">
+    <h2 id="swagger-no-js">{{t "common.javascript_required"}}</h2>
+    <p>{{t "swagger.no_javascript"}} <a href="{{.OpenAPIURL}}">{{t "swagger.open_json"}}</a>.</p>
+</section></noscript>
+{{end}}
+
+{{define "graphql"}}
+<header class="page-header">
+  <h1 class="page-title">{{.Title}}</h1>
+  <p class="page-lead">{{.Description}}</p>
+</header>
+<section class="section-card graphql-explorer" data-endpoint="{{.GraphQLURL}}" aria-labelledby="graphql-query-heading">
+  <h2 id="graphql-query-heading">{{t "graphql.query"}}</h2>
+  <p>{{.Body}}</p>
+  <label for="graphql-query">{{t "graphql.query"}}</label>
+  <textarea id="graphql-query" rows="12" spellcheck="false">query TimezoneLookup {
+  timezone(identifier: "America/New_York") {
+    value
+    abbr
+    offset
+    isdst
+    utc
+  }
+  currentTime(identifier: "America/New_York") {
+    timezone
+    currentTime
+    utcOffset
+  }
+}</textarea>
+  <button id="graphql-run" type="button">{{t "graphql.run"}}</button>
+  <pre id="graphql-result" aria-live="polite">{{t "graphql.results"}}</pre>
+  <p>{{t "graphql.endpoint"}} <code>POST {{.GraphQLURL}}</code>. <a href="{{path $.BaseURL "/server/docs/swagger"}}">{{t "graphql.rest_docs"}}</a>.</p>
+</section>
+<noscript><section class="section-card" aria-labelledby="graphql-no-js">
+    <h2 id="graphql-no-js">{{t "common.javascript_required"}}</h2>
+    <p>{{t "graphql.no_javascript"}} <a href="{{.GraphQLURL}}">{{t "graphql.endpoint"}}</a>.</p>
+</section></noscript>
+{{end}}
+
+{{define "current-time"}}
+<header class="page-header">
+    <h1 class="page-title">{{.Title}}</h1>
+    <p class="page-lead">{{t "current_time.body"}}</p>
+</header>
+<section class="section-card" aria-labelledby="current-time-details">
+    <h2 id="current-time-details">{{t "current_time.details"}}</h2>
+    <dl>
+        <div><dt>{{t "current_time.local"}}</dt><dd><time>{{.CurrentTime}}</time></dd></div>
+        <div><dt>{{t "current_time.offset"}}</dt><dd>{{.UTCOffset}}</dd></div>
+    </dl>
+</section>
+{{end}}
+
+{{define "timezones"}}
+<header class="page-header">
+    <h1 class="page-title">{{.Title}}</h1>
+    <p class="page-lead">{{t "timezones.page_lead"}}</p>
+</header>
+<section class="section-card" aria-labelledby="timezones-search-heading">
+    <h2 id="timezones-search-heading">{{t "timezones.search_label"}}</h2>
+    <form class="timezone-search" method="get" action="{{path $.BaseURL "/timezones/search"}}">
+        <label for="timezone-query">{{t "timezones.search_label"}}</label>
+        <div class="search-controls"><input id="timezone-query" name="q" type="search" maxlength="128" value="{{.SearchQuery}}"><button type="submit">{{t "common.search"}}</button></div>
+    </form>
+    {{if .Pagination.Total}}<p>{{.RecordsLabel}} · {{.PageLabel}}</p>{{else}}<p>{{t "timezones.none"}}</p>{{end}}
+</section>
+<section class="section-card" aria-labelledby="timezones-results-heading">
+    <h2 id="timezones-results-heading">{{t "timezones.results"}}</h2>
+    <div class="timezone-results">
+        {{range .Records}}
+        <article class="timezone-result">
+            <h2>{{.Value}}</h2>
+            <p>{{.Text}}</p>
+            <dl>
+                <div><dt>{{t "timezones.abbreviation"}}</dt><dd>{{.Abbr}}</dd></div>
+                <div><dt>{{t "timezones.offset"}}</dt><dd>{{printf "%+.2f" .Offset}} {{t "common.hours"}}</dd></div>
+                <div><dt>{{t "timezones.dst"}}</dt><dd>{{.IsDST}}</dd></div>
+                <div><dt>{{t "timezones.identifiers"}}</dt><dd>{{range $i, $identifier := .UTC}}{{if $i}}, {{end}}<a href="{{path $.BaseURL (printf "/timezones/current/%s" $identifier)}}"><code>{{$identifier}}</code></a>{{end}}</dd></div>
+            </dl>
+        </article>
+        {{else}}<p>{{t "timezones.no_match"}}</p>{{end}}
+    </div>
+    {{if gt .Pagination.Pages 1}}
+    <nav aria-label="{{t "timezones.pagination"}}">
+        {{if .PreviousURL}}<a href="{{.PreviousURL}}">{{t "timezones.previous"}}</a>{{end}}
+        {{if .NextURL}}<a href="{{.NextURL}}">{{t "timezones.next"}}</a>{{end}}
+    </nav>
+    {{end}}
+</section>
+{{end}}
+
+{{define "stats"}}
+<header class="page-header">
+    <h1 class="page-title">{{.Title}}</h1>
+    <p class="page-lead">{{t "stats.description"}}</p>
+</header>
+<section class="section-card" aria-labelledby="stats-summary">
+    <h2 id="stats-summary">{{t "stats.summary"}}</h2>
+    <dl>
+        <div><dt>{{t "health.records"}}</dt><dd>{{index .Stats "total_timezones"}}</dd></div>
+        <div><dt>{{t "timezones.identifiers"}}</dt><dd>{{index .Stats "total_utc_entries"}}</dd></div>
+        <div><dt>{{t "stats.dst"}}</dt><dd>{{index .Stats "dst_timezones"}}</dd></div>
+        <div><dt>{{t "stats.no_dst"}}</dt><dd>{{index .Stats "non_dst_timezones"}}</dd></div>
+        <div><dt>{{t "stats.version"}}</dt><dd>{{index .Stats "version"}}</dd></div>
+    </dl>
+</section>
+{{end}}
+
+{{define "error"}}
+<header class="page-header">
+    <h1 class="page-title">{{.ErrorCode}}: {{.Title}}</h1>
+    <p class="page-lead">{{t "errors.page_lead"}}</p>
+</header>
+<section class="section-card error-page" aria-labelledby="error-details">
+    <h2 id="error-details">{{t "errors.details"}}</h2>
+    <p>{{.ErrorMessage}}</p>
+    <p><a href="{{path $.BaseURL "/"}}">{{t "errors.back_home"}}</a></p>
+</section>
+{{end}}
+
+{{define "preferences"}}
+<header class="page-header">
+    <h1 class="page-title">{{t "preferences.title"}}</h1>
+    <p class="page-lead">{{t "preferences.description"}}</p>
+</header>
+<form id="preferences-form" class="section-card preferences-form" method="post" action="{{path $.BaseURL "/server/preferences"}}">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <input type="hidden" name="consent_form" value="1">
+    <fieldset>
+        <legend>{{t "preferences.appearance"}}</legend>
+        <fieldset>
+            <legend>{{t "preferences.theme"}}</legend>
+            {{range $theme := .ThemeOptions}}
+            <label><input type="radio" name="theme" value="{{$theme}}"{{if eq $.Theme $theme}} checked{{end}}> {{t (printf "theme.%s" $theme)}}</label>
+            {{end}}
+        </fieldset>
+    </fieldset>
+    <fieldset id="language">
+        <legend>{{t "preferences.language"}}</legend>
+        <label for="preference-language">{{t "preferences.language"}}</label>
+        <select id="preference-language" name="lang">
+            <option value="auto"{{if eq .SelectedLanguage ""}} selected{{end}}>{{t "preferences.automatic"}} ({{.LanguageName}})</option>
+            {{range .Languages}}
+            <option value="{{.Code}}" lang="{{.Code}}"{{if eq $.SelectedLanguage .Code}} selected{{end}}>{{.NativeName}}</option>
+            {{end}}
+        </select>
+    </fieldset>
+    <fieldset id="privacy">
+        <legend>{{t "preferences.privacy"}}</legend>
+        <label><input type="checkbox" checked disabled> {{t "preferences.essential_cookies"}}</label>
+        <label><input type="checkbox" name="consent_preferences"{{if .ConsentPreferences}} checked{{end}}> {{t "preferences.preference_cookies"}}</label>
+        <label><input type="checkbox" name="consent_analytics"{{if .ConsentAnalytics}} checked{{end}}> {{t "preferences.analytics_cookies"}}</label>
+        {{if .ShowCCPA}}<label><input type="checkbox" name="ccpa_opt_out"{{if .CCPAOptOut}} checked{{end}}> {{t "preferences.ccpa_opt_out"}}</label>{{end}}
+    </fieldset>
+    <div class="form-actions">
+        <a class="btn btn-secondary" href="{{.CancelURL}}">{{t "common.cancel"}}</a>
+        <button class="btn btn-secondary" type="button" popovertarget="reset-preferences">{{t "preferences.reset"}}</button>
+        <button class="btn btn-primary" type="submit">{{t "common.save"}}</button>
+    </div>
+    <section id="reset-preferences" class="section-card" popover aria-labelledby="reset-preferences-title">
+        <h2 id="reset-preferences-title">{{t "preferences.reset_warning_title"}}</h2>
+        <p>{{t "preferences.reset_warning_body"}}</p>
+        <div class="form-actions">
+            <button class="btn btn-secondary" type="button" popovertarget="reset-preferences" popovertargetaction="hide">{{t "common.cancel"}}</button>
+            <button class="btn btn-danger" type="submit" name="action" value="reset">{{t "preferences.erase_everything"}}</button>
+        </div>
+    </section>
+</form>
+<section class="section-card" aria-labelledby="more-preferences">
+    <h2 id="more-preferences">{{t "preferences.more"}}</h2>
+    <ul class="hub-list">
+        {{range .PreferencePages}}
+        <li class="hub-item"><a class="hub-link" href="{{path $.BaseURL .Path}}"><span class="hub-title">{{.Title}}</span><span class="hub-desc">{{.Description}}</span></a></li>
+        {{end}}
+    </ul>
+</section>
+{{end}}
+
+{{define "preferences-sync"}}
+<nav class="breadcrumb" aria-label="{{t "nav.breadcrumb"}}"><a href="{{path $.BaseURL "/server/preferences"}}">← {{t "nav.preferences"}}</a></nav>
+<header class="page-header">
+    <h1 class="page-title">{{t "preferences.sync_title"}}</h1>
+    <p class="page-lead">{{t "preferences.sync_description"}}</p>
+</header>
+<section class="section-card" aria-labelledby="preferences-sync-export">
+    <h2 id="preferences-sync-export">{{t "preferences.sync_export"}}</h2>
+    <p>{{t "preferences.sync_url"}}</p>
+    <div class="copy-value select-all" id="preferences-sync-url"><code>{{.Sync.URL}}</code></div>
+    <button class="copy-btn" type="button" data-copy="{{.Sync.URL}}" data-copied-label="{{t "common.copied"}}"><span class="copy-icon" aria-hidden="true">⧉</span><span class="copy-text" aria-live="polite">{{t "common.copy"}}</span></button>
+    <p>{{t "preferences.sync_code"}}</p>
+    <div class="copy-value select-all" id="preferences-sync-code"><code>{{.Sync.Code}}</code></div>
+    <button class="copy-btn" type="button" data-copy="{{.Sync.Code}}" data-copied-label="{{t "common.copied"}}"><span class="copy-icon" aria-hidden="true">⧉</span><span class="copy-text" aria-live="polite">{{t "common.copy"}}</span></button>
+</section>
+<form class="section-card" method="post" action="{{path $.BaseURL "/server/preferences/sync"}}">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <label for="preferences-sync-import">{{t "preferences.sync_import"}}</label>
+    <textarea class="form-input" id="preferences-sync-import" name="code" rows="5" maxlength="2048"></textarea>
+    <button class="btn btn-primary" type="submit">{{t "preferences.sync_import_button"}}</button>
+</form>
+{{end}}
+
+{{define "tokens"}}
+<nav class="breadcrumb" aria-label="{{t "nav.breadcrumb"}}"><a href="{{path $.BaseURL "/server/preferences"}}">← {{t "nav.preferences"}}</a></nav>
+<header class="page-header">
+    <h1 class="page-title">{{t "tokens.title"}}</h1>
+    <p class="page-lead">{{t "tokens.description"}}</p>
+</header>
+{{if .NoticeText}}<p class="status status-success" role="status">{{.NoticeText}}</p>{{end}}
+{{if not .StoreAvailable}}
+<section class="section-card" aria-labelledby="token-store-unavailable">
+    <h2 id="token-store-unavailable">{{t "tokens.unavailable_title"}}</h2>
+    <p>{{t "tokens.unavailable"}}</p>
+</section>
+{{else}}
+{{if not .Owner}}
+<div class="token-layout token-layout-anonymous">
+    <section class="section-card" aria-labelledby="new-owner-token">
+        <h2 id="new-owner-token">{{t "tokens.new_title"}}</h2>
+        <p>{{t "tokens.new_description"}}</p>
+        <form method="post" action="{{path $.BaseURL "/server/preferences/token/create"}}">
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <button class="btn btn-primary" type="submit">{{t "tokens.create"}}</button>
+        </form>
+    </section>
+    <section class="section-card" aria-labelledby="restore-owner-token">
+        <h2 id="restore-owner-token">{{t "tokens.restore_title"}}</h2>
+        <p>{{t "tokens.restore_description"}}</p>
+        <form method="post" action="{{path $.BaseURL "/server/preferences/token/restore"}}">
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <div class="form-group">
+                <label for="restore-primary-token">{{t "tokens.primary_token"}}</label>
+                <input class="form-input" id="restore-primary-token" name="token" type="password" autocomplete="off" required maxlength="36" placeholder="{{t "tokens.paste_hint"}}">
+            </div>
+            <button class="btn btn-primary" type="submit">{{t "tokens.restore"}}</button>
+        </form>
+    </section>
+</div>
+{{else}}
+<div class="token-layout">
+    <div class="token-layout-primary">
+        <section class="section-card" id="primary" aria-labelledby="primary-token-heading">
+            <h2 id="primary-token-heading">{{t "tokens.primary_token"}}</h2>
+            <p><span class="badge badge-success">{{t "tokens.status_active"}}</span></p>
+            {{if .Primary.RevealedToken}}
+            <div class="copy-value" role="group" aria-label="{{t "tokens.primary_token"}}" data-owner-token-kind="primary" data-owner-token="{{.Primary.RevealedToken}}"><code>{{.Primary.RevealedToken}}</code></div>
+            <button class="copy-btn" type="button" data-copy="{{.Primary.RevealedToken}}" data-copied-label="{{t "common.copied"}}"><span class="copy-icon" aria-hidden="true">⧉</span><span class="copy-text" aria-live="polite">{{t "common.copy"}}</span></button>
+            <p>{{t "tokens.shown_once"}}</p>
+            {{else}}
+            <div class="copy-value" role="group" aria-label="{{t "tokens.primary_token"}}"><code>{{.Primary.Masked}}</code></div>
+            <form method="post" action="{{path $.BaseURL "/server/preferences/token/reveal"}}">
+                <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                <button class="btn btn-secondary" type="submit">{{t "common.reveal"}}</button>
+            </form>
+            {{end}}
+            <p>{{.PrimaryHelp}}</p>
+            <button class="btn btn-secondary" type="button" popovertarget="rotate-primary-confirm">{{t "common.rotate"}}</button>
+            <section id="rotate-primary-confirm" class="confirmation-popover" popover aria-labelledby="rotate-primary-warning">
+                <h3 id="rotate-primary-warning">{{t "tokens.rotate_primary_warning"}}</h3>
+                <p>{{t "tokens.rotate_primary_description"}}</p>
+                <form method="post" action="{{path $.BaseURL "/server/preferences/token/rotate"}}">
+                    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                    <button class="btn btn-danger" type="submit">{{t "common.rotate"}}</button>
+                    <button class="btn btn-ghost" type="button" popovertarget="rotate-primary-confirm" popovertargetaction="hide">{{t "common.cancel"}}</button>
+                </form>
+            </section>
+        </section>
+
+        <section class="section-card" aria-labelledby="create-linked-token-heading">
+            <h2 id="create-linked-token-heading">{{t "tokens.create_linked_title"}}</h2>
+            <form method="post" action="{{path $.BaseURL "/server/preferences/tokens"}}">
+                <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                <div class="form-group">
+                    <label for="linked-token-name">{{t "tokens.name"}}</label>
+                    <input class="form-input" id="linked-token-name" name="name" type="text" required minlength="1" maxlength="64" autocomplete="off">
+                    <p class="form-help">{{t "tokens.name_help"}}</p>
+                </div>
+                <div class="form-group">
+                    <label for="linked-token-expires">{{t "tokens.expiry"}}</label>
+                    <select class="form-input" id="linked-token-expires" name="expires">
+                        <option value="never">{{t "tokens.expiry_never"}}</option>
+                        <option value="7d">{{t "tokens.expiry_7d"}}</option>
+                        <option value="30d">{{t "tokens.expiry_30d"}}</option>
+                        <option value="90d">{{t "tokens.expiry_90d"}}</option>
+                        <option value="1y">{{t "tokens.expiry_1y"}}</option>
+                        <option value="custom">{{t "tokens.expiry_custom"}}</option>
+                    </select>
+                </div>
+                <details class="form-group">
+                    <summary>{{t "tokens.custom_expiry"}}</summary>
+                    <label for="linked-token-expires-on">{{t "tokens.expires_on"}}</label>
+                    <input class="form-input" id="linked-token-expires-on" name="expires_on" type="date">
+                </details>
+                <button class="btn btn-primary" type="submit">{{t "tokens.create"}}</button>
+            </form>
+        </section>
+
+        <section class="section-card" aria-labelledby="this-browser-heading">
+            <h2 id="this-browser-heading">{{t "tokens.this_browser"}}</h2>
+            <p>{{t "tokens.browser_saved"}}</p>
+            <button class="btn btn-danger-ghost" type="button" popovertarget="forget-token-confirm">{{t "tokens.forget"}}</button>
+            <section id="forget-token-confirm" class="confirmation-popover" popover aria-labelledby="forget-token-warning">
+                <h3 id="forget-token-warning">{{t "tokens.forget_warning_title"}}</h3>
+                <p>{{.ForgetWarningBody}}</p>
+                <form method="post" action="{{path $.BaseURL "/server/preferences/token/forget"}}">
+                    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                    <button class="btn btn-danger" type="submit">{{t "tokens.forget"}}</button>
+                    <button class="btn btn-ghost" type="button" popovertarget="forget-token-confirm" popovertargetaction="hide">{{t "common.cancel"}}</button>
+                </form>
+            </section>
+        </section>
+
+        <section class="section-card danger-zone" aria-labelledby="revoke-primary-heading">
+            <h2 id="revoke-primary-heading">{{t "tokens.revoke_primary"}}</h2>
+            <p>{{.RevokePrimaryCounts}}</p>
+            <button class="btn btn-danger" type="button" popovertarget="revoke-primary-confirm">{{t "tokens.revoke_primary_action"}}</button>
+            <section id="revoke-primary-confirm" class="confirmation-popover" popover aria-labelledby="revoke-primary-warning">
+                <h3 id="revoke-primary-warning">{{t "tokens.revoke_primary_warning"}}</h3>
+                <p>{{.RevokePrimaryCounts}}</p>
+                <form method="post" action="{{path $.BaseURL "/server/preferences/token/revoke"}}">
+                    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                    <div class="form-group">
+                        <label for="confirm-primary-last4">{{.ConfirmPrimaryLast4}}</label>
+                        <input class="form-input" id="confirm-primary-last4" name="confirm" type="text" inputmode="text" pattern="[A-Za-z0-9]{4}" minlength="4" maxlength="4" autocomplete="off" required>
+                    </div>
+                    <button class="btn btn-danger" type="submit">{{t "tokens.revoke_primary_action"}}</button>
+                    <button class="btn btn-ghost" type="button" popovertarget="revoke-primary-confirm" popovertargetaction="hide">{{t "common.cancel"}}</button>
+                </form>
+            </section>
+        </section>
+    </div>
+
+    <section class="section-card token-linked-card" aria-labelledby="linked-tokens-heading">
+        <h2 id="linked-tokens-heading">{{.LinkedTitle}}</h2>
+        {{if .LinkedTokens}}
+        <ul class="token-list">
+            {{range .LinkedTokens}}
+            <li id="token-{{.ID}}" class="token-list-item">
+                <h3>{{.Name}}</h3>
+                <p><span class="badge {{if eq .Status "active"}}badge-success{{else if eq .Status "expired"}}badge-warning{{else}}badge-neutral{{end}}">{{t (printf "tokens.status_%s" .Status)}}</span></p>
+                {{if .RevealedToken}}
+                <div class="copy-value" role="group" aria-label="{{t "tokens.linked_token"}}" data-owner-token-kind="linked" data-owner-token="{{.RevealedToken}}"><code>{{.RevealedToken}}</code></div>
+                <button class="copy-btn" type="button" data-copy="{{.RevealedToken}}" data-copied-label="{{t "common.copied"}}"><span class="copy-icon" aria-hidden="true">⧉</span><span class="copy-text" aria-live="polite">{{t "common.copy"}}</span></button>
+                <p>{{t "tokens.shown_once"}}</p>
+                {{else}}
+                <div class="copy-value" role="group" aria-label="{{t "tokens.linked_token"}}"><code>{{.Masked}}</code></div>
+                {{end}}
+                <dl>
+                    <div><dt>{{t "tokens.created"}}</dt><dd><time datetime="{{.CreatedISO}}">{{.CreatedUTC}}</time> {{t "tokens.utc"}}</dd></div>
+                    <div><dt>{{t "tokens.last_used"}}</dt><dd>{{if .LastUsedUTC}}<time datetime="{{.LastUsedISO}}">{{.LastUsedUTC}}</time> {{t "tokens.utc"}}{{else}}{{t "tokens.never_used"}}{{end}}</dd></div>
+                    <div><dt>{{t "tokens.expires"}}</dt><dd>{{if .ExpiresUTC}}<time datetime="{{.ExpiresISO}}">{{.ExpiresUTC}}</time> {{t "tokens.utc"}}{{else}}{{t "tokens.expiry_never"}}{{end}}</dd></div>
+                </dl>
+                <div class="token-toolbar">
+                    {{if not .RevealedToken}}
+                    <form method="post" action="{{path $.BaseURL (printf "/server/preferences/tokens/%s/reveal" .ID)}}">
+                        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                        <button class="btn btn-secondary" type="submit">{{t "common.reveal"}}</button>
+                    </form>
+                    {{end}}
+                    <button class="btn btn-secondary" type="button" popovertarget="rotate-{{.ID}}">{{t "common.rotate"}}</button>
+                    <details>
+                        <summary class="btn btn-secondary">{{t "common.edit"}}</summary>
+                        <form method="post" action="{{path $.BaseURL (printf "/server/preferences/tokens/%s/update" .ID)}}">
+                            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                            <div class="form-group"><label for="token-name-{{.ID}}">{{t "tokens.name"}}</label><input class="form-input" id="token-name-{{.ID}}" name="name" value="{{.Name}}" required minlength="1" maxlength="64"></div>
+                            <div class="form-group"><label for="token-expires-{{.ID}}">{{t "tokens.expiry"}}</label><select class="form-input" id="token-expires-{{.ID}}" name="expires"><option value="">{{t "tokens.expiry_keep"}}</option><option value="never">{{t "tokens.expiry_never"}}</option><option value="7d">{{t "tokens.expiry_7d"}}</option><option value="30d">{{t "tokens.expiry_30d"}}</option><option value="90d">{{t "tokens.expiry_90d"}}</option><option value="1y">{{t "tokens.expiry_1y"}}</option><option value="custom">{{t "tokens.expiry_custom"}}</option></select></div>
+                            <details class="form-group"><summary>{{t "tokens.custom_expiry"}}</summary><label for="token-expires-on-{{.ID}}">{{t "tokens.expires_on"}}</label><input class="form-input" id="token-expires-on-{{.ID}}" name="expires_on" type="date"></details>
+                            <button class="btn btn-primary" type="submit">{{t "common.save"}}</button>
+                        </form>
+                    </details>
+                    <button class="btn btn-danger-ghost" type="button" popovertarget="revoke-{{.ID}}">{{t "common.revoke"}}</button>
+                </div>
+                <section id="rotate-{{.ID}}" class="confirmation-popover" popover aria-labelledby="rotate-warning-{{.ID}}">
+                    <h3 id="rotate-warning-{{.ID}}">{{.RotateWarning}}</h3>
+                    <form method="post" action="{{path $.BaseURL (printf "/server/preferences/tokens/%s/rotate" .ID)}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-danger" type="submit">{{t "common.rotate"}}</button><button class="btn btn-ghost" type="button" popovertarget="rotate-{{.ID}}" popovertargetaction="hide">{{t "common.cancel"}}</button></form>
+                </section>
+                <section id="revoke-{{.ID}}" class="confirmation-popover" popover aria-labelledby="revoke-warning-{{.ID}}">
+                    <h3 id="revoke-warning-{{.ID}}">{{.RevokeWarning}}</h3>
+                    <form method="post" action="{{path $.BaseURL (printf "/server/preferences/tokens/%s/revoke" .ID)}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-danger" type="submit">{{t "common.revoke"}}</button><button class="btn btn-ghost" type="button" popovertarget="revoke-{{.ID}}" popovertargetaction="hide">{{t "common.cancel"}}</button></form>
+                </section>
+            </li>
+            {{end}}
+        </ul>
+        {{else}}
+        <div class="empty-state"><p>{{t "tokens.no_linked"}}</p><p>{{t "tokens.no_linked_hint"}}</p></div>
+        {{end}}
+    </section>
+</div>
+{{end}}
+{{end}}
+{{end}}

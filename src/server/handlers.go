@@ -1,40 +1,53 @@
 package server
 
 import (
-	crand "crypto/rand"
-	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"math"
 	"math/rand"
 	"net/http"
 	"net/url"
+	"runtime"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/apimgr/timezones/src/config"
+	"github.com/apimgr/timezones/src/common/i18n"
+	"github.com/apimgr/timezones/src/common/theme"
+	"github.com/apimgr/timezones/src/mode"
 	"github.com/apimgr/timezones/src/timezones"
 	"github.com/go-chi/chi/v5"
 )
 
 // APIResponse represents a standardized API response
 type APIResponse struct {
-	Success bool        `json:"success"`
-	Data    interface{} `json:"data,omitempty"`
-	Error   *APIError   `json:"error,omitempty"`
+	OK         bool        `json:"ok"`
+	Data       interface{} `json:"data,omitempty"`
+	Pagination *Pagination `json:"pagination,omitempty"`
 }
 
-// APIError represents an API error
-type APIError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+type Pagination struct {
+	Page  int `json:"page"`
+	Limit int `json:"limit"`
+	Total int `json:"total"`
+	Pages int `json:"pages"`
+}
+
+type APIErrorResponse struct {
+	OK      bool                   `json:"ok"`
+	Error   string                 `json:"error"`
+	Message string                 `json:"message"`
+	Details map[string]interface{} `json:"details,omitempty"`
 }
 
 // handleHome serves the homepage
 func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
+	lang := requestLanguage(r)
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
 	if len(query) > 128 {
-		http.Error(w, "Search query must be at most 128 bytes", http.StatusBadRequest)
+		s.renderPageError(w, r, http.StatusBadRequest, "Invalid search", "Search query must be at most 128 bytes.")
 		return
 	}
 
@@ -42,32 +55,43 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	if query != "" {
 		results = s.tzService.Search(query)
 	}
-	theme := "dark"
-	if cookie, err := r.Cookie("theme"); err == nil && (cookie.Value == "light" || cookie.Value == "dark" || cookie.Value == "auto") {
-		theme = cookie.Value
-	}
-	csrfToken, err := ensureCSRFToken(w, r)
+	data, err := s.pageControls(w, r)
 	if err != nil {
-		http.Error(w, "Unable to initialize request protection", http.StatusInternalServerError)
+		s.renderPageError(w, r, http.StatusInternalServerError, "Internal Server Error", "The page could not be prepared.")
 		return
 	}
-	data := map[string]interface{}{
-		"Title":      "Timezones API",
-		"Version":    s.version,
-		"BuildDate":  s.buildDate,
-		"Commit":     s.commit,
-		"TotalCount": s.tzService.Count(),
-		"Theme":      theme,
-		"NextTheme":  nextTheme(theme),
-		"CSRFToken":  csrfToken,
-		"Query":      query,
-		"Results":    results,
-	}
+	data["Page"], data["Title"] = "home", i18n.Translate(lang, "home.title")
+	data["Version"], data["BuildDate"], data["Commit"] = s.version, s.buildDate, s.commit
+	data["TotalCount"], data["ResultsTitle"] = s.tzService.Count(), i18n.TranslateFormat(lang, "home.results_for", map[string]string{"query": query})
+	data["Query"], data["Results"] = query, results
 
 	if err := renderTemplate(w, "base.html", data); err != nil {
-		http.Error(w, "Failed to render template", http.StatusInternalServerError)
+		s.renderPageError(w, r, http.StatusInternalServerError, "Internal Server Error", "The page could not be displayed.")
 		return
 	}
+}
+
+func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		respondError(w, http.StatusNotFound, "Route not found")
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, ".txt") || strings.Contains(r.Header.Get("Accept"), "text/plain") {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = fmt.Fprintln(w, "Not found")
+		return
+	}
+	s.renderPageError(w, r, http.StatusNotFound, "Not Found", "The requested page could not be found.")
+}
+
+func (s *Server) handleMethodNotAllowed(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		respondError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	w.Header().Set("Allow", "GET, HEAD, POST, OPTIONS")
+	s.renderPageError(w, r, http.StatusMethodNotAllowed, "Method Not Allowed", "This method is not supported for the requested page.")
 }
 
 func nextTheme(current string) string {
@@ -81,83 +105,527 @@ func nextTheme(current string) string {
 	}
 }
 
-func ensureCSRFToken(w http.ResponseWriter, r *http.Request) (string, error) {
-	if cookie, err := r.Cookie("csrf_token"); err == nil && len(cookie.Value) == 64 {
-		if _, decodeErr := hex.DecodeString(cookie.Value); decodeErr == nil {
-			return cookie.Value, nil
-		}
-	}
-	raw := make([]byte, 32)
-	if _, err := crand.Read(raw); err != nil {
-		return "", fmt.Errorf("generate CSRF token: %w", err)
-	}
-	token := hex.EncodeToString(raw)
-	http.SetCookie(w, &http.Cookie{
-		Name: "csrf_token", Value: token, Path: "/", MaxAge: 31536000,
-		SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil,
-	})
-	return token, nil
-}
-
-func (s *Server) handleThemePreference(w http.ResponseWriter, r *http.Request) {
-	cookie, err := r.Cookie("csrf_token")
-	if err != nil || len(cookie.Value) != 64 || len(r.FormValue("csrf_token")) != 64 || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(r.FormValue("csrf_token"))) != 1 {
-		respondError(w, http.StatusForbidden, "CSRF token validation failed")
-		return
-	}
-	theme := r.FormValue("theme")
-	if theme != "light" && theme != "dark" && theme != "auto" {
-		http.Error(w, "Invalid theme", http.StatusBadRequest)
-		return
-	}
-	http.SetCookie(w, &http.Cookie{
-		Name: "theme", Value: theme, Path: "/", MaxAge: 31536000,
-		SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil,
-	})
-	target := r.Referer()
-	if target == "" {
-		target = "/"
-	} else if parsed, err := url.Parse(target); err != nil || parsed.IsAbs() || parsed.Host != "" || !strings.HasPrefix(parsed.Path, "/") {
-		target = "/"
-	} else {
-		target = parsed.RequestURI()
-	}
-	http.Redirect(w, r, target, http.StatusSeeOther)
-}
-
 // handleHealth returns server health status
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	respondJSON(w, http.StatusOK, APIResponse{
-		Success: true,
-		Data: map[string]interface{}{
-			"status":    "healthy",
-			"version":   s.version,
-			"timezones": s.tzService.Count(),
+	plainPath := strings.TrimSuffix(r.URL.Path, ".txt")
+	databaseStatus := s.databaseStatus()
+	requestTotal, requests24h := int64(0), int64(0)
+	if s.db != nil {
+		requestTotal, requests24h = s.db.CachedRequestMetrics()
+	}
+	requestStats := map[string]int64{"requests_total": requestTotal, "requests_24h": requests24h, "active_connections": serverMetrics.inFlight.Load()}
+	geoIPEnabled := geoIPEnabled(s.currentConfig().Values)
+	features := map[string]any{
+		"geoip": geoIPEnabled,
+		"tor":   map[string]any{"enabled": false, "running": false, "state": "disabled", "status": "disabled", "hostname": ""},
+		"i2p":   map[string]any{"enabled": false, "running": false, "state": "disabled", "status": "disabled", "hostname": "", "provider": "none"},
+	}
+	checks := map[string]string{"database": databaseStatus}
+	checkOrder := []string{"database", "cache", "disk", "scheduler"}
+	geoChecks := map[string]string{}
+	checks["cache"] = s.cacheStatus()
+	checks["disk"] = s.diskStatus()
+	checks["scheduler"] = "error"
+	if s.schedulerStatus != nil && s.schedulerStatus() {
+		checks["scheduler"] = "ok"
+	}
+	criticalDatasetError := false
+	registeredChecks := s.healthChecks.Snapshot()
+	for _, item := range registeredChecks {
+		if strings.HasPrefix(item.Key, "geoip_") && !geoIPEnabled {
+			continue
+		}
+		checks[item.Key] = item.Result.Status
+		if strings.HasPrefix(item.Key, "geoip_") && geoIPEnabled {
+			geoChecks[item.Key] = item.Result.Status
+		}
+		if item.Result.Critical && item.Result.Status == "error" {
+			criticalDatasetError = true
+		}
+	}
+	features["blocklists"] = configBoolAt(s.currentConfig().Values, "server", "security", "blocklists", "enabled")
+	if s.torStatus != nil {
+		tor := normalizeHealthOverlay(s.torStatus())
+		if !configBoolAt(s.currentConfig().Values, "server", "tor", "expose") {
+			tor["hostname"] = ""
+		}
+		features["tor"] = tor
+		if enabled, _, state := overlayHealthFields(tor); enabled {
+			checks["tor"] = state
+		}
+	}
+	if s.i2pStatus != nil {
+		i2p := normalizeHealthOverlay(s.i2pStatus())
+		if !configBoolAt(s.currentConfig().Values, "server", "i2p", "expose") {
+			i2p["hostname"] = ""
+		}
+		features["i2p"] = i2p
+		if enabled, _, state := overlayHealthFields(i2p); enabled {
+			checks["i2p"] = state
+		}
+	}
+	if _, exists := checks["tor"]; exists {
+		checkOrder = append(checkOrder, "tor")
+	}
+	if _, exists := checks["i2p"]; exists {
+		checkOrder = append(checkOrder, "i2p")
+	}
+	for _, item := range registeredChecks {
+		checkOrder = append(checkOrder, item.Key)
+	}
+	status := "healthy"
+	if databaseStatus != "ok" || checks["disk"] == "error" || criticalDatasetError {
+		status = "unhealthy"
+	} else {
+		for _, state := range checks {
+			if state == "degraded" || state == "error" {
+				status = "degraded"
+				break
+			}
+		}
+	}
+	values := s.currentConfig().Values
+	projectName := configStringAt(values, "server", "branding", "title")
+	if projectName == "" || projectName == "{project_name}" {
+		projectName = "Timezones API"
+	}
+	selectedMode := configStringAt(values, "server", "mode")
+	if parsedMode, err := mode.ParseMode(selectedMode); err == nil {
+		selectedMode = string(parsedMode)
+	} else {
+		selectedMode = string(mode.Production)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	response := healthResponse{
+		Project: projectInfo{
+			Name:        projectName,
+			Tagline:     configStringAt(values, "server", "branding", "tagline"),
+			Description: configStringAt(values, "server", "branding", "description"),
 		},
+		Status:    status,
+		Version:   s.version,
+		GoVersion: runtime.Version(),
+		Build:     buildInfo{Commit: s.commit, Date: s.buildDate},
+		Uptime:    formatHealthUptime(s.startedAt, now),
+		Mode:      selectedMode,
+		Timestamp: now,
+		Features:  orderedHealthFeatures(features),
+		Checks:    newOrderedHealthChecks(checks, checkOrder),
+		Stats: statsInfo{
+			RequestsTotal:     requestTotal,
+			Requests24h:       requests24h,
+			ActiveConnections: serverMetrics.inFlight.Load(),
+		},
+	}
+	healthHTTPStatus := http.StatusOK
+	if status == "unhealthy" || status == "maintenance" || status == "shutting_down" {
+		healthHTTPStatus = http.StatusServiceUnavailable
+	}
+	if plainPath == "/server/healthz" && strings.Contains(r.Header.Get("Accept"), "text/html") {
+		w.WriteHeader(healthHTTPStatus)
+		data, err := s.pageControlsReadOnly(w, r)
+		if err != nil {
+			s.renderPageError(w, r, http.StatusInternalServerError, "Internal Server Error", "The health page could not be prepared.")
+			return
+		}
+		data["Page"], data["Title"] = "health", i18n.Translate(requestLanguage(r), "health.title")
+		data["Version"], data["TimezoneCount"] = s.version, s.tzService.Count()
+		data["HealthStatus"], data["DatabaseStatus"] = status, databaseStatus
+		data["Health"] = response
+		data["HealthBuildDate"] = formatHealthTimestamp(response.Build.Date, requestLanguage(r))
+		data["HealthTimestamp"] = formatHealthTimestamp(now.Format(time.RFC3339), requestLanguage(r))
+		data["HealthFeatures"] = healthFeatureRows(features, requestLanguage(r))
+		data["HealthChecks"] = healthCheckRows(checks, requestLanguage(r), checkOrder)
+		data["HealthFrontendUptime"] = formatHealthFrontendUptime(s.startedAt, now, requestLanguage(r))
+		data["HealthFormattedStats"] = map[string]string{
+			"requests_total":     formatHealthCount(requestTotal),
+			"requests_24h":       formatHealthCount(requests24h),
+			"active_connections": formatHealthCount(serverMetrics.inFlight.Load()),
+		}
+		data["GeoIPChecks"] = geoChecks
+		data["RequestStats"] = requestStats
+		if s.torStatus != nil {
+			data["TorStatus"] = s.torStatus()
+		}
+		if s.i2pStatus != nil {
+			data["I2PStatus"] = s.i2pStatus()
+		}
+		if err := renderTemplate(w, "base.html", data); err != nil {
+			s.renderPageError(w, r, http.StatusInternalServerError, "Internal Server Error", "The health page could not be displayed.")
+		}
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, ".txt") || strings.Contains(r.Header.Get("Accept"), "text/plain") {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(healthHTTPStatus)
+		if !strings.HasPrefix(plainPath, "/api/") {
+			_, _ = fmt.Fprint(w, formatHealthFrontendText(response, requestLanguage(r)))
+			return
+		}
+		body, err := json.Marshal(response)
+		if err != nil {
+			return
+		}
+		_, _ = fmt.Fprintln(w, apiJSONToTextWithMetadata(body, http.MethodGet, r.URL.Path, "", ""))
+		return
+	}
+	respondJSON(w, healthHTTPStatus, response)
+}
+
+func formatHealthFrontendText(response healthResponse, language string) string {
+	var output strings.Builder
+	name := response.Project.Name
+	if response.Project.Tagline != "" {
+		name += " - " + response.Project.Tagline
+	}
+	fmt.Fprintln(&output, name)
+	if response.Project.Description != "" {
+		fmt.Fprintln(&output, response.Project.Description)
+	}
+	fmt.Fprintln(&output)
+	fmt.Fprintf(&output, "%s: %s\n", i18n.Translate(language, "health.status"), healthFrontendStatus(response.Status, language))
+	fmt.Fprintf(&output, "%s: %s\n", i18n.Translate(language, "health.version"), response.Version)
+	build := response.Build.Commit
+	if response.Build.Date != "" {
+		build += " (" + formatHealthTimestamp(response.Build.Date, language) + ")"
+	}
+	fmt.Fprintf(&output, "%s: %s\n", i18n.Translate(language, "health.build"), strings.TrimSpace(build))
+	fmt.Fprintf(&output, "%s: %s\n", i18n.Translate(language, "health.go_version"), response.GoVersion)
+	fmt.Fprintf(&output, "%s: %s\n", i18n.Translate(language, "health.uptime"), formatHealthCompactUptime(response.Uptime, language))
+	fmt.Fprintf(&output, "%s: %s\n", i18n.Translate(language, "health.mode"), response.Mode)
+	fmt.Fprintf(&output, "%s: %s\n\n", i18n.Translate(language, "health.last_checked"), formatHealthTimestamp(response.Timestamp.Format(time.RFC3339), language))
+
+	fmt.Fprintln(&output, i18n.Translate(language, "health.section.features"))
+	for _, key := range []string{"tor", "i2p", "geoip", "blocklists"} {
+		value, exists := response.Features[key]
+		if !exists {
+			continue
+		}
+		label := i18n.Translate(language, "health.feature."+key)
+		if label == "health.feature."+key {
+			legacyKey := "health.feature_" + key
+			label = i18n.Translate(language, legacyKey)
+			if label == legacyKey {
+				label = i18n.TranslateFormat(language, "health.feature_unknown", map[string]string{"key": key})
+			}
+		}
+		state, address := healthFrontendFeatureState(value, language)
+		if address != "" {
+			fmt.Fprintf(&output, "  %s: %s - %s\n", label, state, address)
+		} else {
+			fmt.Fprintf(&output, "  %s: %s\n", label, state)
+		}
+	}
+	fmt.Fprintf(&output, "\n%s\n", i18n.Translate(language, "health.section.checks"))
+	for _, row := range healthCheckRows(response.Checks.values, language, response.Checks.order) {
+		fmt.Fprintf(&output, "  %s: %s\n", row.Label, row.State)
+	}
+	fmt.Fprintf(&output, "\n%s\n", i18n.Translate(language, "health.section.stats"))
+	for _, item := range []struct {
+		key   string
+		value int64
+	}{{"requests_total", response.Stats.RequestsTotal}, {"requests_24h", response.Stats.Requests24h}, {"active_connections", response.Stats.ActiveConnections}} {
+		labelKey := "health.stat." + item.key
+		label := i18n.Translate(language, labelKey)
+		if label == labelKey {
+			label = i18n.TranslateFormat(language, "health.stat.unknown", map[string]string{"key": item.key})
+		}
+		fmt.Fprintf(&output, "  %s: %s\n", label, formatHealthCount(item.value))
+	}
+	return output.String()
+}
+
+func healthFrontendStatus(status, language string) string {
+	key := "health.state_" + status
+	value := i18n.Translate(language, key)
+	if value == key {
+		value = status
+	}
+	if status == "unhealthy" {
+		value = strings.SplitN(value, ";", 2)[0]
+	}
+	if value == "" {
+		return status
+	}
+	return strings.ToUpper(value[:1]) + value[1:]
+}
+
+func healthFrontendFeatureState(value any, language string) (string, string) {
+	if enabled, ok := value.(bool); ok {
+		key := "health.state_disabled"
+		if enabled {
+			key = "health.state_enabled"
+		}
+		return i18n.Translate(language, key), ""
+	}
+	fields, ok := value.(map[string]any)
+	if !ok {
+		return i18n.Translate(language, "health.state_enabled"), ""
+	}
+	state, _ := fields["status"].(string)
+	address, _ := fields["hostname"].(string)
+	if state == "" {
+		state = "unavailable"
+	}
+	return strings.ToLower(healthFrontendStatus(state, language)), address
+}
+
+func formatHealthCompactUptime(value, language string) string {
+	parts := strings.Fields(value)
+	units := map[string]string{"d": "health.duration_days", "h": "health.duration_hours", "m": "health.duration_minutes", "s": "health.duration_seconds"}
+	if len(parts) == 0 {
+		return formatHealthFrontendUptime(time.Time{}, time.Time{}, language)
+	}
+	formatted := make([]string, 0, len(parts))
+	for _, part := range parts {
+		unit := part[len(part)-1:]
+		key, exists := units[unit]
+		if !exists {
+			return value
+		}
+		formatted = append(formatted, i18n.TranslateFormat(language, key, map[string]string{"count": strings.TrimSuffix(part, unit)}))
+	}
+	return strings.Join(formatted, " ")
+}
+
+func formatHealthTimestamp(value, language string) string {
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return value
+	}
+	months := map[string][]string{
+		"en": {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"},
+		"es": {"enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"},
+		"fr": {"janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"},
+		"de": {"Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"},
+		"it": {"gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"},
+		"ar": {"يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"},
+	}
+	monthNames := months[language]
+	if len(monthNames) == 0 {
+		monthNames = months["en"]
+	}
+	parsed = parsed.UTC()
+	return fmt.Sprintf("%s %02d, %04d at %02d:%02d:%02d UTC", monthNames[int(parsed.Month())-1], parsed.Day(), parsed.Year(), parsed.Hour(), parsed.Minute(), parsed.Second())
+}
+
+type healthRow struct {
+	Name  string
+	Label string
+	Value any
+	State string
+}
+
+func healthFeatureRows(features map[string]any, language string) []healthRow {
+	rows := make([]healthRow, 0, len(features))
+	for name, value := range features {
+		labelKey := "health.feature." + name
+		label := i18n.Translate(language, labelKey)
+		if label == labelKey {
+			label = i18n.TranslateFormat(language, "health.feature_unknown", map[string]string{"key": name})
+		}
+		if name == "tor" || name == "i2p" {
+			fields, _ := value.(map[string]any)
+			enabled, _ := fields["enabled"].(bool)
+			state := fmt.Sprint(fields["status"])
+			if !enabled {
+				state = "disabled"
+			}
+			rows = append(rows, healthRow{Name: name, Label: label, Value: value, State: state})
+			continue
+		}
+		state := "disabled"
+		if enabled, ok := value.(bool); ok && enabled {
+			state = "enabled"
+		}
+		rows = append(rows, healthRow{Name: name, Label: label, Value: value, State: state})
+	}
+	featureOrder := map[string]int{"tor": 0, "i2p": 1, "geoip": 2, "blocklists": 3}
+	sort.Slice(rows, func(i, j int) bool {
+		left, leftKnown := featureOrder[rows[i].Name]
+		right, rightKnown := featureOrder[rows[j].Name]
+		if leftKnown && rightKnown {
+			return left < right
+		}
+		if leftKnown != rightKnown {
+			return leftKnown
+		}
+		return rows[i].Name < rows[j].Name
 	})
+	return rows
+}
+
+func formatHealthFrontendUptime(startedAt, now time.Time, language string) string {
+	if startedAt.IsZero() || now.Before(startedAt) {
+		return i18n.TranslateFormat(language, "health.duration_seconds", map[string]string{"count": "0"})
+	}
+	remaining := now.Sub(startedAt)
+	units := []struct {
+		duration time.Duration
+		key      string
+	}{
+		{24 * time.Hour, "health.duration_days"},
+		{time.Hour, "health.duration_hours"},
+		{time.Minute, "health.duration_minutes"},
+		{time.Second, "health.duration_seconds"},
+	}
+	parts := make([]string, 0, len(units))
+	for _, unit := range units {
+		count := int(remaining / unit.duration)
+		if count == 0 || len(parts) == 2 {
+			continue
+		}
+		remaining %= unit.duration
+		parts = append(parts, i18n.TranslateFormat(language, unit.key, map[string]string{"count": strconv.Itoa(count)}))
+	}
+	if len(parts) == 0 {
+		return i18n.TranslateFormat(language, "health.duration_seconds", map[string]string{"count": "0"})
+	}
+	return strings.Join(parts, " ")
+}
+
+func formatHealthCount(value int64) string {
+	formatted := strconv.FormatInt(value, 10)
+	for index := len(formatted) - 3; index > 0; index -= 3 {
+		formatted = formatted[:index] + "," + formatted[index:]
+	}
+	return formatted
+}
+
+func healthCheckRows(checks map[string]string, language string, order ...[]string) []healthRow {
+	rows := make([]healthRow, 0, len(checks))
+	for name, state := range checks {
+		labelKey := "health.check." + name
+		label := i18n.Translate(language, labelKey)
+		if label == labelKey {
+			legacyKey := "health." + name
+			label = i18n.Translate(language, legacyKey)
+			if label == legacyKey {
+				label = i18n.TranslateFormat(language, "health.check.unknown", map[string]string{"key": name})
+			}
+		}
+		rows = append(rows, healthRow{Name: name, Label: label, Value: state, State: state})
+	}
+	positions := make(map[string]int)
+	if len(order) > 0 {
+		for index, key := range order[0] {
+			positions[key] = index
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		left, leftFound := positions[rows[i].Name]
+		right, rightFound := positions[rows[j].Name]
+		if leftFound && rightFound {
+			return left < right
+		}
+		if leftFound != rightFound {
+			return leftFound
+		}
+		coreOrder := map[string]int{"database": 0, "cache": 1, "disk": 2, "scheduler": 3}
+		left, leftCore := coreOrder[rows[i].Name]
+		right, rightCore := coreOrder[rows[j].Name]
+		if leftCore && rightCore {
+			return left < right
+		}
+		if leftCore != rightCore {
+			return leftCore
+		}
+		return rows[i].Name < rows[j].Name
+	})
+	return rows
+}
+
+func overlayHealthFields(value any) (bool, string, string) {
+	fields, ok := value.(map[string]any)
+	if !ok {
+		return false, "disabled", "degraded"
+	}
+	enabled, _ := fields["enabled"].(bool)
+	lifecycle, _ := fields["state"].(string)
+	status, _ := fields["status"].(string)
+	if status == "healthy" || status == "starting" {
+		return enabled, lifecycle, "ok"
+	}
+	return enabled, lifecycle, "degraded"
+}
+
+func normalizeHealthOverlay(value any) map[string]any {
+	fields, ok := value.(map[string]any)
+	if !ok {
+		return map[string]any{"enabled": false, "running": false, "state": "disabled", "status": "disabled", "hostname": "", "provider": "none"}
+	}
+	result := make(map[string]any, len(fields))
+	for key, field := range fields {
+		result[key] = field
+	}
+	enabled, _ := result["enabled"].(bool)
+	if !enabled {
+		result["running"] = false
+		result["status"] = "disabled"
+		result["hostname"] = ""
+		if _, hasProvider := result["provider"]; hasProvider {
+			result["provider"] = "none"
+		}
+	}
+	if state, _ := result["state"].(string); state == "" {
+		result["state"] = "disabled"
+	}
+	return result
+}
+
+func (s *Server) handleAPIRoot(w http.ResponseWriter, r *http.Request) {
+	respondJSON(w, http.StatusOK, APIResponse{OK: true, Data: map[string]interface{}{
+		"name": "Timezones API", "version": s.version,
+		"endpoints": []string{s.apiPrefix() + "/timezones", s.apiPrefix() + "/timezones/search", s.apiPrefix() + "/stats", s.apiPrefix() + "/server/healthz", s.apiPrefix() + "/server/graphql"},
+	}})
 }
 
 // handleTimezonesJSON returns the raw JSON file
 func (s *Server) handleTimezonesJSON(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Write(s.tzService.GetRawJSON())
+	respondJSON(w, http.StatusOK, APIResponse{OK: true, Data: json.RawMessage(s.tzService.GetRawJSON())})
 }
 
-// handleTimezonesAll returns all timezones
+// handleTimezonesAll returns all timezones, with optional offset and DST filters.
 func (s *Server) handleTimezonesAll(w http.ResponseWriter, r *http.Request) {
-	respondJSON(w, http.StatusOK, APIResponse{
-		Success: true,
-		Data:    s.tzService.GetAll(),
-	})
-}
-
-// handleTimezonesAllTxt returns all timezones as plain text
-func (s *Server) handleTimezonesAllTxt(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	timezones := s.tzService.GetAll()
-	for _, tz := range timezones {
-		fmt.Fprintf(w, "%s (%s) UTC%+.0f\n", tz.Value, tz.Abbr, tz.Offset)
+	records := s.tzService.GetAll()
+	if rawOffset := r.URL.Query().Get("offset"); rawOffset != "" {
+		offset, err := strconv.ParseFloat(rawOffset, 64)
+		if err != nil || math.IsNaN(offset) || math.IsInf(offset, 0) || offset < -14 || offset > 14 {
+			respondError(w, http.StatusBadRequest, "Invalid UTC offset filter")
+			return
+		}
+		filtered := records[:0]
+		for _, timezone := range records {
+			if timezone.Offset == offset {
+				filtered = append(filtered, timezone)
+			}
+		}
+		records = filtered
 	}
+	if rawDST := r.URL.Query().Get("isdst"); rawDST != "" {
+		isDST, err := strconv.ParseBool(rawDST)
+		if err != nil {
+			respondError(w, http.StatusBadRequest, "Invalid daylight-saving filter")
+			return
+		}
+		filtered := records[:0]
+		for _, timezone := range records {
+			if timezone.IsDST == isDST {
+				filtered = append(filtered, timezone)
+			}
+		}
+		records = filtered
+	}
+	paged, pagination, err := paginateTimezones(records, r)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "Invalid pagination parameters")
+		return
+	}
+	respondJSON(w, http.StatusOK, APIResponse{
+		OK:         true,
+		Data:       paged,
+		Pagination: &pagination,
+	})
 }
 
 // handleTimezonesSearch searches timezones
@@ -173,31 +641,16 @@ func (s *Server) handleTimezonesSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	results := s.tzService.Search(query)
+	paged, pagination, err := paginateTimezones(results, r)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "Invalid pagination parameters")
+		return
+	}
 	respondJSON(w, http.StatusOK, APIResponse{
-		Success: true,
-		Data:    results,
+		OK:         true,
+		Data:       paged,
+		Pagination: &pagination,
 	})
-}
-
-// handleTimezonesSearchTxt searches timezones and returns plain text
-func (s *Server) handleTimezonesSearchTxt(w http.ResponseWriter, r *http.Request) {
-	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	if query == "" {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(http.StatusBadRequest)
-		fmt.Fprintln(w, "Error: Missing search query parameter 'q'")
-		return
-	}
-
-	if len(query) > 128 {
-		http.Error(w, "Search query must be at most 128 bytes", http.StatusBadRequest)
-		return
-	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	results := s.tzService.Search(query)
-	for _, tz := range results {
-		fmt.Fprintf(w, "%s (%s) UTC%+.0f\n", tz.Value, tz.Abbr, tz.Offset)
-	}
 }
 
 // handleTimezonesByOffset returns timezones by UTC offset
@@ -205,16 +658,13 @@ func (s *Server) handleTimezonesByOffset(w http.ResponseWriter, r *http.Request)
 	offsetStr := chi.URLParam(r, "offset")
 
 	offset, err := strconv.ParseFloat(offsetStr, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(offset) || math.IsInf(offset, 0) || offset < -14 || offset > 14 {
 		respondError(w, http.StatusBadRequest, "Invalid offset value")
 		return
 	}
 
 	results := s.tzService.GetByOffset(offset)
-	respondJSON(w, http.StatusOK, APIResponse{
-		Success: true,
-		Data:    results,
-	})
+	respondTimezones(w, r, results)
 }
 
 // handleTimezonesByAbbr returns timezones by abbreviation
@@ -222,10 +672,7 @@ func (s *Server) handleTimezonesByAbbr(w http.ResponseWriter, r *http.Request) {
 	abbr := chi.URLParam(r, "abbr")
 
 	results := s.tzService.GetByAbbr(abbr)
-	respondJSON(w, http.StatusOK, APIResponse{
-		Success: true,
-		Data:    results,
-	})
+	respondTimezones(w, r, results)
 }
 
 // handleTimezonesByUTC returns timezone by UTC identifier
@@ -246,8 +693,8 @@ func (s *Server) handleTimezonesByUTC(w http.ResponseWriter, r *http.Request) {
 	}
 
 	respondJSON(w, http.StatusOK, APIResponse{
-		Success: true,
-		Data:    result,
+		OK:   true,
+		Data: result,
 	})
 }
 
@@ -262,8 +709,8 @@ func (s *Server) handleTimezoneByValue(w http.ResponseWriter, r *http.Request) {
 	}
 
 	respondJSON(w, http.StatusOK, APIResponse{
-		Success: true,
-		Data:    result,
+		OK:   true,
+		Data: result,
 	})
 }
 
@@ -277,28 +724,9 @@ func (s *Server) handleTimezonesRandom(w http.ResponseWriter, r *http.Request) {
 
 	randomTz := timezones[rand.Intn(len(timezones))]
 	respondJSON(w, http.StatusOK, APIResponse{
-		Success: true,
-		Data:    randomTz,
+		OK:   true,
+		Data: randomTz,
 	})
-}
-
-// handleTimezonesRandomTxt returns a random timezone as plain text
-func (s *Server) handleTimezonesRandomTxt(w http.ResponseWriter, r *http.Request) {
-	timezones := s.tzService.GetAll()
-	if len(timezones) == 0 {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(http.StatusNotFound)
-		fmt.Fprintln(w, "No timezones available")
-		return
-	}
-
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	randomTz := timezones[rand.Intn(len(timezones))]
-	fmt.Fprintf(w, "%s (%s) UTC%+.0f\n", randomTz.Value, randomTz.Abbr, randomTz.Offset)
-	fmt.Fprintf(w, "Text: %s\n", randomTz.Text)
-	if len(randomTz.UTC) > 0 {
-		fmt.Fprintf(w, "UTC Identifiers: %s\n", strings.Join(randomTz.UTC, ", "))
-	}
 }
 
 // handleStats returns statistics about timezone data
@@ -306,126 +734,192 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	stats := s.tzService.GetStats()
 	stats["version"] = s.version
 	respondJSON(w, http.StatusOK, APIResponse{
-		Success: true,
-		Data:    stats,
+		OK:   true,
+		Data: stats,
 	})
-}
-
-// handleStatsTxt returns statistics as plain text
-func (s *Server) handleStatsTxt(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	stats := s.tzService.GetStats()
-	fmt.Fprintf(w, "Timezones API Statistics\n")
-	fmt.Fprintf(w, "========================\n")
-	fmt.Fprintf(w, "Version: %s\n", s.version)
-	fmt.Fprintf(w, "Total Timezones: %v\n", stats["total_timezones"])
-	fmt.Fprintf(w, "Total UTC Entries: %v\n", stats["total_utc_entries"])
-	fmt.Fprintf(w, "DST Timezones: %v\n", stats["dst_timezones"])
-	fmt.Fprintf(w, "Non-DST Timezones: %v\n", stats["non_dst_timezones"])
 }
 
 // handleCount returns the total count
 func (s *Server) handleCount(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, APIResponse{
-		Success: true,
+		OK: true,
 		Data: map[string]interface{}{
 			"count": s.tzService.Count(),
 		},
 	})
 }
 
-// handleCountTxt returns the count as plain text
-func (s *Server) handleCountTxt(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	fmt.Fprintf(w, "%d\n", s.tzService.Count())
-}
-
 // handleManifest serves the PWA manifest
 func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	stamp := s.assetStamp()
+	baseURL := s.baseURL(r)
+	etag := `"` + stamp + "-manifest-" + strings.ReplaceAll(baseURL, "/", "-") + `"`
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("ETag", etag)
+	if ifNoneMatch(r.Header, etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	mode := configStringAt(s.config.Values, "web", "ui", "theme")
+	if readConsent(r).Preferences {
+		if cookie, err := r.Cookie("theme"); err == nil && (cookie.Value == "light" || cookie.Value == "dark") {
+			mode = cookie.Value
+		}
+	}
+	palette := theme.GetThemePalette(mode)
 	manifest := map[string]interface{}{
 		"name":             "Timezones API",
 		"short_name":       "Timezones",
 		"description":      "Timezone lookup API",
-		"start_url":        "/",
+		"start_url":        baseURL + "/",
 		"display":          "standalone",
-		"background_color": "#1a1a1a",
-		"theme_color":      "#0066cc",
+		"background_color": palette.Background,
+		"theme_color":      palette.Primary,
 		"icons": []map[string]string{
-			{"src": "/static/images/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"},
+			{"src": baseURL + "/static/images/icon.svg?v=" + stamp, "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"},
 		},
 	}
 	respondJSON(w, http.StatusOK, manifest)
 }
 
-// handleServiceWorker serves the service worker
-func (s *Server) handleServiceWorker(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/javascript")
-	w.Write([]byte(`// Service Worker for Timezones API
-const CACHE_NAME = 'timezones-api-v1';
-const urlsToCache = [
-  '/',
-  '/manifest.json',
-  '/static/css/main.css',
-  '/static/js/main.js',
-  '/static/images/icon.svg'
-];
-
-self.addEventListener('install', event => {
-  event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then(cache => cache.addAll(urlsToCache))
-  );
-});
-
-self.addEventListener('fetch', event => {
-  event.respondWith(
-    caches.match(event.request)
-      .then(response => response || fetch(event.request))
-  );
-});
-`))
+func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
+	file, err := staticFS.Open("static/favicon.png")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer func() { _ = file.Close() }()
+	w.Header().Set("Content-Type", "image/png")
+	_, _ = io.Copy(w, file)
 }
 
 // handleRobotsTxt serves robots.txt
 func (s *Server) handleRobotsTxt(w http.ResponseWriter, r *http.Request) {
-	cfg := config.Get()
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	fmt.Fprintln(w, "User-agent: *")
-	for _, path := range cfg.WebRobots.Allow {
-		fmt.Fprintf(w, "Allow: %s\n", path)
+	_, _ = fmt.Fprintln(w, "User-agent: *")
+	for _, path := range s.config.WebRobots.Allow {
+		_, _ = fmt.Fprintf(w, "Allow: %s\n", path)
 	}
-	for _, path := range cfg.WebRobots.Deny {
-		fmt.Fprintf(w, "Disallow: %s\n", path)
+	for _, path := range s.config.WebRobots.Deny {
+		_, _ = fmt.Fprintf(w, "Disallow: %s\n", path)
 	}
-}
-
-// handleSecurityTxt serves security.txt
-func (s *Server) handleSecurityTxt(w http.ResponseWriter, r *http.Request) {
-	cfg := config.Get()
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	fmt.Fprintln(w, "# Security Policy")
-	if cfg.WebSecurity.Admin != "" {
-		fmt.Fprintf(w, "Contact: mailto:%s\n", cfg.WebSecurity.Admin)
-	} else {
-		fmt.Fprintln(w, "Contact: mailto:security@example.com")
-	}
-	fmt.Fprintln(w, "Preferred-Languages: en")
+	_, _ = fmt.Fprintf(w, "Sitemap: %s\n", s.buildURL(r, "/sitemap.xml"))
 }
 
 // respondJSON writes a JSON response
 func respondJSON(w http.ResponseWriter, status int, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(data)
+	_ = json.NewEncoder(w).Encode(data)
 }
 
 // respondError writes an error JSON response
 func respondError(w http.ResponseWriter, status int, message string) {
-	respondJSON(w, status, APIResponse{
-		Success: false,
-		Error: &APIError{
-			Code:    status,
-			Message: message,
-		},
-	})
+	w.Header().Set("Cache-Control", "no-store")
+	errorCode := "SERVER_ERROR"
+	messageKey := apiErrorMessageKey(status)
+	switch status {
+	case http.StatusBadRequest:
+		errorCode = "BAD_REQUEST"
+	case http.StatusRequestURITooLong:
+		errorCode = "BAD_REQUEST"
+	case http.StatusUnauthorized:
+		errorCode = "UNAUTHORIZED"
+	case http.StatusForbidden:
+		errorCode = "FORBIDDEN"
+	case http.StatusNotFound:
+		errorCode = "NOT_FOUND"
+	case http.StatusMethodNotAllowed:
+		errorCode = "METHOD_NOT_ALLOWED"
+	case http.StatusUnsupportedMediaType:
+		errorCode = "UNSUPPORTED_MEDIA_TYPE"
+	case http.StatusTooManyRequests:
+		errorCode = "RATE_LIMITED"
+	case http.StatusRequestEntityTooLarge:
+		errorCode = "PAYLOAD_TOO_LARGE"
+	case http.StatusConflict:
+		errorCode = "CONFLICT"
+	case http.StatusServiceUnavailable:
+		errorCode = "SERVICE_UNAVAILABLE"
+	}
+	if message == "Invalid IANA timezone identifier" {
+		messageKey = "errors.invalid_timezone"
+	}
+	respondJSON(w, status, APIErrorResponse{OK: false, Error: errorCode, Message: apiLocalizedMessage(w, messageKey)})
+}
+
+func apiErrorMessageKey(status int) string {
+	switch status {
+	case http.StatusBadRequest, http.StatusRequestURITooLong:
+		return "errors.api_bad_request"
+	case http.StatusUnauthorized:
+		return "errors.api_unauthorized"
+	case http.StatusForbidden:
+		return "errors.forbidden"
+	case http.StatusNotFound:
+		return "errors.not_found"
+	case http.StatusMethodNotAllowed:
+		return "errors.api_method_not_allowed"
+	case http.StatusUnsupportedMediaType:
+		return "errors.api_unsupported_media_type"
+	case http.StatusTooManyRequests:
+		return "errors.api_rate_limited"
+	case http.StatusRequestEntityTooLarge:
+		return "errors.api_payload_too_large"
+	case http.StatusConflict:
+		return "errors.api_conflict"
+	case http.StatusServiceUnavailable:
+		return "errors.api_unavailable"
+	default:
+		return "errors.api_server_error"
+	}
+}
+
+func apiLocalizedMessage(w http.ResponseWriter, key string) string {
+	lang := w.Header().Get("Content-Language")
+	if !i18n.IsSupported(lang) {
+		lang = "en"
+	}
+	return i18n.Translate(lang, key)
+}
+
+func paginateTimezones(records []timezones.Timezone, r *http.Request) ([]timezones.Timezone, Pagination, error) {
+	page, limit := 1, 250
+	var err error
+	if value := r.URL.Query().Get("page"); value != "" {
+		page, err = strconv.Atoi(value)
+		if err != nil || page < 1 {
+			return nil, Pagination{}, fmt.Errorf("invalid page")
+		}
+	}
+	if value := r.URL.Query().Get("limit"); value != "" {
+		limit, err = strconv.Atoi(value)
+		if err != nil || limit < 1 {
+			return nil, Pagination{}, fmt.Errorf("invalid limit")
+		}
+	}
+	total := len(records)
+	pages := 0
+	if total > 0 {
+		pages = 1 + (total-1)/limit
+	}
+	pagination := Pagination{Page: page, Limit: limit, Total: total, Pages: pages}
+	if page > pages {
+		return []timezones.Timezone{}, pagination, nil
+	}
+	start := (page - 1) * limit
+	end := total
+	if limit < total-start {
+		end = start + limit
+	}
+	return records[start:end], pagination, nil
+}
+
+func respondTimezones(w http.ResponseWriter, r *http.Request, records []timezones.Timezone) {
+	paged, pagination, err := paginateTimezones(records, r)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "Invalid pagination parameters")
+		return
+	}
+	respondJSON(w, http.StatusOK, APIResponse{OK: true, Data: paged, Pagination: &pagination})
 }

@@ -54,11 +54,22 @@ and the current configuration surface.
 ## Browser state and data
 
 The web interface uses first-party theme, language, consent, CSRF, and
-owner-token cookies. Owner-token values are stored as hashes in the token
-database; raw tokens are returned only during issuance or explicit reveal, and
-list responses contain metadata. Timezone lookups are not stored as
-application records. The HTTP access logger records request information;
-deployments may add proxy or hosting logs with separate retention settings.
+owner-token cookies. The CSRF cookie is `SameSite=Strict`, readable by page
+JavaScript, and contains a random nonce signed with the persisted
+`csrf_token_secret`. A frontend form or `X-CSRF-Token` header must submit the
+same signed value. Backend API requests, Bearer-authenticated requests, safe
+methods, WebSocket upgrades, and configured frontend exemptions skip CSRF
+validation. The CSRF secret rotates every 180 days and when `server.token` is
+generated again.
+
+The one-use token-view cookie is `HttpOnly`, `SameSite=Strict`, expires after
+60 seconds, and is signed with `cookie_signing_key`. That key rotates every 90
+days; the previous key remains valid for seven days. Owner-token values are
+stored as hashes in the token database; raw tokens are returned only during
+issuance or explicit reveal, and list responses contain metadata. Timezone
+lookups are not stored as application records. The HTTP access logger records
+request information; deployments may add proxy or hosting logs with separate
+retention settings.
 
 ## Vulnerability reporting
 

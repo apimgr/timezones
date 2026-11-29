@@ -107,22 +107,33 @@ startup (an unused host port, or port 80 in an application container).
 ## API
 
 The versioned REST API is rooted at `/api/v1`. Public timezone reads do not
-require a token. Token management requires the owner token after primary-token
-bootstrap. MCP and protected metrics use bearer credentials. When configuring
-your client, replace `https://YOUR_SERVER` with your deployment URL.
+require a token. Token-management actions require the primary owner token;
+primary-token issuance itself is public unless the caller presents any valid
+token. MCP and protected metrics use bearer credentials. When configuring your
+client, replace `https://YOUR_SERVER` with your deployment URL.
 
 | Method and path | Purpose |
 |---|---|
+| `GET /api/v1` | API identity and endpoint entry points |
 | `GET /api/v1/timezones` | List records with pagination and optional offset/DST filters |
+| `GET /api/v1/timezones.json` | Return the bundled dataset |
 | `GET /api/v1/timezones/search?q=...` | Search timezone names and identifiers |
+| `GET /api/v1/timezones/offset/{hours}` | Find records by UTC offset |
+| `GET /api/v1/timezones/abbr/{abbr}` | Find records by abbreviation |
 | `GET /api/v1/timezones/utc/{iana-id}` | Look up an IANA identifier |
+| `GET /api/v1/timezones/value/{name}` | Look up a display name |
 | `GET /api/v1/timezones/current/{iana-id}` | Return current local time and offset |
 | `GET /api/v1/timezones/random` | Return a random record |
 | `GET /api/v1/stats` and `/api/v1/count` | Dataset statistics and count |
-| `GET /api/v1/server/healthz` | Bare JSON service health document (project/build/runtime, features, component checks, and aggregate stats) |
+| `GET /api/v1/server/about`, `/help`, `/privacy`, `/terms`, `/dpo`, `/security` | Server information and public policy content |
+| `GET /api/v1/server/healthz` | Bare JSON health document with project/build/runtime, features, component checks, and aggregate stats |
+| `GET /api/v1/server/metrics[/{service}]` | Protected Prometheus, Grafana, or Loki metrics |
 | `GET` or `POST /api/v1/server/graphql` | Read-only timezone and statistics queries |
-| `POST /api/v1/server/preferences/tokens` | Create a linked token (owner token required) |
+| `/api/v1/server/preferences/tokens...` | Primary and linked token issuance, reveal, rotation, update, and revocation |
+| `GET` or `POST /api/v1/server/preferences` | Read or save browser preferences |
+| `GET` or `POST /api/v1/server/contact` | Read contact fields or submit a contact/security report |
 | `GET /api/autodiscover` | Discover API version and CLI release metadata |
+| `GET /cli/binaries/{binary}` | Download a verified CLI release artifact |
 
 OpenAPI JSON is available at `/api/v1/server/swagger`; interactive docs are at
 `/server/docs/swagger`. GraphQL has a query explorer at `/server/docs/graphql`.

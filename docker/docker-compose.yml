@@ -1,21 +1,57 @@
+# nginx proxy address - http://172.17.0.1:${HOST_PORT:-64580}
+# timezones - production
+
 name: timezones
+
+x-logging: &default-logging
+  options:
+    max-size: "5m"
+    max-file: "1"
+  driver: json-file
 
 services:
   timezones:
     image: ghcr.io/apimgr/timezones:latest
-    container_name: timezones
-    restart: unless-stopped
+    container_name: timezones-app
+    hostname: timezones
+    restart: always
+    pull_policy: always
+    logging: *default-logging
     environment:
-      # Hardcoded with sane defaults - NO .env files
-      - MODE=production
-      - TZ=America/New_York
-      # ENABLE_TOR=true is default, no need to specify
-    ports:
-      # Production: bound to Docker bridge only
-      - "172.17.0.1:64580:80"
+      PORT: 80
+      TZ: ${TZ:-America/New_York}
+      CACHE_URL: valkey://timezones-cache:6379
     volumes:
-      - ./rootfs/config/timezones:/config
-      - ./rootfs/data/timezones:/data
+      - ${CONFIG_PATH:-./volumes/config}:/config:z
+      - ${DATA_PATH:-./volumes/data}:/data:z
+    ports:
+      - "172.17.0.1:${HOST_PORT:-64580}:80"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/timezones", "--status"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    depends_on:
+      timezones-cache:
+        condition: service_healthy
+    networks:
+      - timezones
+
+  timezones-cache:
+    image: valkey/valkey:alpine
+    pull_policy: always
+    container_name: timezones-cache
+    restart: always
+    logging: *default-logging
+    volumes:
+      - ${DATA_PATH:-./volumes/data}/db/valkey:/data:z
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     networks:
       - timezones
 

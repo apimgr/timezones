@@ -1,0 +1,153 @@
+package server
+
+import (
+	"net/http"
+	"strings"
+)
+
+const serviceWorkerTemplate = `const APP_NAME = '{{app_name}}';
+const CACHE_VERSION = '{{asset_stamp}}';
+const BASE_URL = '{{baseurl}}';
+const CACHE_NAME = APP_NAME + '-cache-' + CACHE_VERSION;
+const STRINGS_CACHE = APP_NAME + '-offline-strings';
+const PRECACHE_ASSETS = [
+  BASE_URL + '/static/css/common.css?v={{asset_stamp}}',
+  BASE_URL + '/static/css/components.css?v={{asset_stamp}}',
+  BASE_URL + '/static/css/public.css?v={{asset_stamp}}',
+  BASE_URL + '/static/js/main.js?v={{asset_stamp}}',
+  BASE_URL + '/static/js/i18n.js?v={{asset_stamp}}',
+  BASE_URL + '/static/images/icon.svg?v={{asset_stamp}}'
+];
+const NAV_TIMEOUT_MS = 8000;
+const DEFAULT_STRINGS = {
+  lang: 'en',
+  dir: 'ltr',
+  title: 'Offline',
+  heading: 'You are offline',
+  message: 'This page could not be loaded and no cached copy is available. Check your connection and try again.'
+};
+
+self.addEventListener('install', event => {
+  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(PRECACHE_ASSETS)));
+});
+
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    caches.keys()
+      .then(keys => Promise.all(keys
+        .filter(key => key.startsWith(APP_NAME + '-cache-') && key !== CACHE_NAME)
+        .map(key => caches.delete(key))))
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('message', event => {
+  if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
+});
+
+function withTimeout(promise, milliseconds) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('navigation timeout')), milliseconds);
+    promise.then(
+      value => { clearTimeout(timer); resolve(value); },
+      error => { clearTimeout(timer); reject(error); }
+    );
+  });
+}
+
+function escapeHTML(value) {
+  return String(value).replace(/[&<>\"]/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;'
+  })[character]);
+}
+
+async function offlineFallbackResponse() {
+  let strings = DEFAULT_STRINGS;
+  try {
+    const cache = await caches.open(STRINGS_CACHE);
+    const stored = await cache.match(BASE_URL + '/offline-strings.json');
+    if (stored) strings = Object.assign({}, DEFAULT_STRINGS, await stored.json());
+  } catch (_) {
+    strings = DEFAULT_STRINGS;
+  }
+  const html = '<!doctype html><html lang="' + escapeHTML(strings.lang) + '" dir="' + escapeHTML(strings.dir) + '">' +
+    '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
+    escapeHTML(strings.title) + '</title></head><body><main><h1>' + escapeHTML(strings.heading) + '</h1><p>' +
+    escapeHTML(strings.message) + '</p></main></body></html>';
+  return new Response(html, {
+    status: 503,
+    statusText: 'Service Unavailable',
+    headers: { 'Content-Type': 'text/html; charset=utf-8' }
+  });
+}
+
+self.addEventListener('fetch', event => {
+  const request = event.request;
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (BASE_URL && !url.pathname.startsWith(BASE_URL + '/')) return;
+  const path = BASE_URL ? url.pathname.slice(BASE_URL.length) : url.pathname;
+  if (path.startsWith('/api/')) return;
+
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      withTimeout(fetch(request), NAV_TIMEOUT_MS)
+        .then(response => {
+          if (response.redirected) throw new Error('navigation redirected');
+          if (response.ok && !response.redirected && response.headers.get('X-Offline-Cache') === 'public') {
+            const copy = response.clone();
+            event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(request, copy)).catch(() => {}));
+          } else {
+            event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.delete(request)).catch(() => {}));
+          }
+          return response;
+        })
+        .catch(async () => {
+          try {
+            const cached = await caches.match(request);
+            if (cached) return cached;
+          } catch (_) {
+            // A cache failure must still lead to the synthesized offline response.
+          }
+          return offlineFallbackResponse();
+        })
+    );
+    return;
+  }
+
+  if (path.startsWith('/static/')) {
+    event.respondWith(
+      caches.match(request)
+        .then(cached => cached || fetch(request).then(response => {
+          if (response.ok && !response.redirected) {
+            const copy = response.clone();
+            event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(request, copy)).catch(() => {}));
+          }
+          return response;
+        }))
+        .catch(() => new Response('', { status: 504, statusText: 'Gateway Timeout' }))
+    );
+    return;
+  }
+
+  event.respondWith(
+    fetch(request)
+      .catch(async () => (await caches.match(request))
+        || new Response('', { status: 504, statusText: 'Gateway Timeout' }))
+  );
+});
+`
+
+func (s *Server) handleServiceWorker(w http.ResponseWriter, r *http.Request) {
+	stamp := s.assetStamp()
+	script := strings.NewReplacer("{{app_name}}", "timezones", "{{asset_stamp}}", stamp, "{{baseurl}}", s.baseURL(r)).Replace(serviceWorkerTemplate)
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	etag := `"` + stamp + `-sw"`
+	w.Header().Set("ETag", etag)
+	if ifNoneMatch(r.Header, etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	_, _ = w.Write([]byte(script))
+}

@@ -10,18 +10,18 @@ import (
 // test starts from a known-clean slate, then restores it afterward.
 func clearEnv(t *testing.T) {
 	t.Helper()
-	vars := []string{"CONFIG_DIR", "DATA_DIR", "LOGS_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"}
+	vars := []string{"CONFIG_DIR", "DATA_DIR", "CACHE_DIR", "LOG_DIR", "BACKUP_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"}
 	saved := make(map[string]string, len(vars))
 	for _, v := range vars {
 		saved[v] = os.Getenv(v)
-		os.Unsetenv(v)
+		_ = os.Unsetenv(v)
 	}
 	t.Cleanup(func() {
 		for _, v := range vars {
 			if saved[v] == "" {
-				os.Unsetenv(v)
+				_ = os.Unsetenv(v)
 			} else {
-				os.Setenv(v, saved[v])
+				_ = os.Setenv(v, saved[v])
 			}
 		}
 	})
@@ -31,7 +31,9 @@ func clearEnv(t *testing.T) {
 // always wins regardless of OS or privilege level.
 func TestGetConfigDirEnvOverride(t *testing.T) {
 	clearEnv(t)
-	os.Setenv("CONFIG_DIR", "/tmp/custom-config")
+	if err := os.Setenv("CONFIG_DIR", "/tmp/custom-config"); err != nil {
+		t.Fatal(err)
+	}
 
 	got := GetConfigDir("myapp")
 	if got != "/tmp/custom-config" {
@@ -59,7 +61,9 @@ func TestGetConfigDirXDG(t *testing.T) {
 		t.Skip("running as root: XDG_CONFIG_HOME branch not reachable (root path wins)")
 	}
 	clearEnv(t)
-	os.Setenv("XDG_CONFIG_HOME", "/tmp/xdgcfg")
+	if err := os.Setenv("XDG_CONFIG_HOME", "/tmp/xdgcfg"); err != nil {
+		t.Fatal(err)
+	}
 
 	got := GetConfigDir("myapp")
 	want := filepath.Join("/tmp/xdgcfg", OrgName, "myapp")
@@ -71,7 +75,9 @@ func TestGetConfigDirXDG(t *testing.T) {
 // TestGetDataDirEnvOverride covers the DATA_DIR override.
 func TestGetDataDirEnvOverride(t *testing.T) {
 	clearEnv(t)
-	os.Setenv("DATA_DIR", "/tmp/custom-data")
+	if err := os.Setenv("DATA_DIR", "/tmp/custom-data"); err != nil {
+		t.Fatal(err)
+	}
 
 	got := GetDataDir("myapp")
 	if got != "/tmp/custom-data" {
@@ -89,10 +95,12 @@ func TestGetDataDirDefault(t *testing.T) {
 	}
 }
 
-// TestGetLogsDirEnvOverride covers the LOGS_DIR override.
+// TestGetLogsDirEnvOverride covers the LOG_DIR override.
 func TestGetLogsDirEnvOverride(t *testing.T) {
 	clearEnv(t)
-	os.Setenv("LOGS_DIR", "/tmp/custom-logs")
+	if err := os.Setenv("LOG_DIR", "/tmp/custom-logs"); err != nil {
+		t.Fatal(err)
+	}
 
 	got := GetLogsDir("myapp")
 	if got != "/tmp/custom-logs" {
@@ -118,6 +126,40 @@ func TestGetLogsDirDefault(t *testing.T) {
 	}
 	if got != want {
 		t.Errorf("GetLogsDir() = %q, want %q", got, want)
+	}
+}
+
+func TestGetCacheAndBackupDirOverrides(t *testing.T) {
+	clearEnv(t)
+	if err := os.Setenv("CACHE_DIR", "/tmp/custom-cache"); err != nil {
+		t.Fatal(err)
+	}
+	if got := GetCacheDir("myapp"); got != "/tmp/custom-cache" {
+		t.Errorf("GetCacheDir() = %q, want custom override", got)
+	}
+	if err := os.Setenv("BACKUP_DIR", "/tmp/custom-backups"); err != nil {
+		t.Fatal(err)
+	}
+	if got := GetBackupDir("myapp", "/tmp/data"); got != "/tmp/custom-backups" {
+		t.Errorf("GetBackupDir() = %q, want custom override", got)
+	}
+}
+
+func TestBackupPathHelpers(t *testing.T) {
+	system := systemBackupDirectory("myapp")
+	user := userBackupDirectory("myapp")
+	if system == "" || user == "" || system == user {
+		t.Fatalf("backup paths are not distinct: system=%q user=%q", system, user)
+	}
+	if !directoryWritable(t.TempDir()) {
+		t.Fatal("temporary directory was reported unwritable")
+	}
+	file := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(file, []byte("file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if directoryWritable(filepath.Join(file, "child")) {
+		t.Fatal("path beneath a regular file was reported writable")
 	}
 }
 

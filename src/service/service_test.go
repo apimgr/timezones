@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,12 +16,15 @@ func TestDetectServiceManager(t *testing.T) {
 	got := DetectServiceManager()
 
 	valid := map[ServiceType]bool{
-		ServiceUnknown:  true,
-		ServiceSystemd:  true,
-		ServiceRunit:    true,
-		ServiceLaunchd:  true,
-		ServiceWindows:  true,
-		ServiceBSDRC:    true,
+		ServiceUnknown: true,
+		ServiceSystemd: true,
+		ServiceOpenRC:  true,
+		ServiceRunit:   true,
+		ServiceLaunchd: true,
+		ServiceWindows: true,
+		ServiceBSDRC:   true,
+		ServiceS6:      true,
+		ServiceSysV:    true,
 	}
 	if !valid[got] {
 		t.Errorf("DetectServiceManager() = %v, want one of the defined ServiceType values", got)
@@ -39,6 +43,54 @@ func TestDetectServiceManager(t *testing.T) {
 		if got != ServiceBSDRC {
 			t.Errorf("DetectServiceManager() on %s = %v, want ServiceBSDRC", runtime.GOOS, got)
 		}
+	}
+}
+
+func TestDetectLinuxServiceManagerPrecedence(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux detection behavior")
+	}
+	oldStat, oldLook, oldScanner := serviceStat, serviceLookPath, s6ScannerDirectory
+	t.Cleanup(func() { serviceStat = oldStat; serviceLookPath = oldLook; s6ScannerDirectory = oldScanner })
+	files := map[string]bool{}
+	commands := map[string]bool{}
+	scanner := ""
+	serviceStat = func(path string) (os.FileInfo, error) {
+		if files[path] {
+			return nil, nil
+		}
+		return nil, os.ErrNotExist
+	}
+	serviceLookPath = func(name string) (string, error) {
+		if commands[name] {
+			return "/bin/" + name, nil
+		}
+		return "", errors.New("not found")
+	}
+	s6ScannerDirectory = func() (string, bool) { return scanner, scanner != "" }
+	tests := []struct {
+		name     string
+		files    map[string]bool
+		commands map[string]bool
+		scanner  string
+		want     ServiceType
+	}{
+		{name: "running systemd wins", files: map[string]bool{"/run/systemd/system": true, "/run/openrc": true}, want: ServiceSystemd},
+		{name: "running OpenRC", files: map[string]bool{"/run/openrc": true, "/sbin/openrc-run": true}, want: ServiceOpenRC},
+		{name: "runit before s6", files: map[string]bool{"/etc/runit": true}, commands: map[string]bool{"s6-svc": true}, scanner: "/run/service", want: ServiceRunit},
+		{name: "running s6", commands: map[string]bool{"s6-svc": true}, scanner: "/run/service", want: ServiceS6},
+		{name: "SysV when no active manager", files: map[string]bool{"/etc/init.d": true, "/etc/systemd": true}, commands: map[string]bool{"update-rc.d": true}, want: ServiceSysV},
+		{name: "unknown without running init", files: map[string]bool{"/etc/systemd": true}, want: ServiceUnknown},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			files = test.files
+			commands = test.commands
+			scanner = test.scanner
+			if got := DetectServiceManager(); got != test.want {
+				t.Fatalf("DetectServiceManager()=%v,want %v", got, test.want)
+			}
+		})
 	}
 }
 

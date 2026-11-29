@@ -1,0 +1,42 @@
+# nginx proxy address - http://172.17.0.1:${HOST_PORT:-64580}
+# timezones - development
+
+name: timezones
+
+x-logging: &default-logging
+  options:
+    max-size: "5m"
+    max-file: "1"
+  driver: json-file
+
+services:
+  timezones:
+    image: ghcr.io/apimgr/timezones:devel
+    container_name: timezones-app
+    hostname: timezones
+    restart: always
+    pull_policy: always
+    logging: *default-logging
+    environment:
+      PORT: 80
+      DEBUG: true
+      MODE: development
+      TZ: ${TZ:-America/New_York}
+    volumes:
+      - ${CONFIG_PATH:-./volumes/config}:/config:z
+      - ${DATA_PATH:-./volumes/data}:/data:z
+    ports:
+      - "${HOST_PORT:-64580}:80"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/timezones", "--status"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    networks:
+      - timezones
+
+networks:
+  timezones:
+    name: timezones
+    external: false

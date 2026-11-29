@@ -1,8 +1,12 @@
 package config
 
 import (
+	"bytes"
+	"log"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -23,20 +27,14 @@ func resetGlobalState(t *testing.T) {
 func TestDefaultConfig(t *testing.T) {
 	cfg := DefaultConfig()
 
-	if cfg.Server.Address != "0.0.0.0" {
-		t.Errorf("Server.Address = %q, want %q", cfg.Server.Address, "0.0.0.0")
+	if cfg.Server.Address != "[::]" {
+		t.Errorf("Server.Address = %q, want %q", cfg.Server.Address, "[::]")
 	}
 	if cfg.Server.Mode != "production" {
 		t.Errorf("Server.Mode = %q, want %q", cfg.Server.Mode, "production")
 	}
-	if cfg.Server.UpdateBranch != "stable" {
-		t.Errorf("Server.UpdateBranch = %q, want %q", cfg.Server.UpdateBranch, "stable")
-	}
-	if cfg.Server.Metrics.Enabled {
-		t.Error("Server.Metrics.Enabled = true, want false")
-	}
-	if cfg.Server.Metrics.Endpoint != "/metrics" {
-		t.Errorf("Server.Metrics.Endpoint = %q, want %q", cfg.Server.Metrics.Endpoint, "/metrics")
+	if !cfg.Server.Metrics.Enabled {
+		t.Error("Server.Metrics.Enabled = false, want true")
 	}
 	if cfg.Server.Logging.Level != "info" {
 		t.Errorf("Server.Logging.Level = %q, want %q", cfg.Server.Logging.Level, "info")
@@ -47,14 +45,37 @@ func TestDefaultConfig(t *testing.T) {
 	if len(cfg.WebRobots.Allow) != 2 {
 		t.Errorf("WebRobots.Allow = %v, want 2 entries", cfg.WebRobots.Allow)
 	}
-	if cfg.WebSecurity.CORS != "*" {
-		t.Errorf("WebSecurity.CORS = %q, want %q", cfg.WebSecurity.CORS, "*")
+	if got := nestedString(cfg.Values, "server.notifications.email.from.name"); got != "" {
+		t.Errorf("SMTP from name = %q, want empty default", got)
+	}
+	if got := nestedString(cfg.Values, "server.notifications.email.from.email"); got != "" {
+		t.Errorf("SMTP from email = %q, want empty default", got)
+	}
+	if _, exists := valueAt(cfg.Values, "server.notifications.email.smtp.from_name"); exists {
+		t.Error("SMTP from name was placed under smtp instead of email.from")
+	}
+}
+
+func TestSMTPFromEnvironmentOverridesCanonicalFields(t *testing.T) {
+	resetGlobalState(t)
+	t.Setenv("SMTP_FROM_NAME", "Timezone Mail")
+	t.Setenv("SMTP_FROM_EMAIL", "no-reply@example.test")
+	dir := t.TempDir()
+	cfg, err := Load(filepath.Join(dir, "server.yml"))
+	if err != nil {
+		t.Fatalf("Load() with SMTP environment: %v", err)
+	}
+	if got := nestedString(cfg.Values, "server.notifications.email.from.name"); got != "Timezone Mail" {
+		t.Errorf("SMTP from name = %q, want environment value", got)
+	}
+	if got := nestedString(cfg.Values, "server.notifications.email.from.email"); got != "no-reply@example.test" {
+		t.Errorf("SMTP from email = %q, want environment value", got)
 	}
 }
 
 // TestLoad covers: file doesn't exist (creates default + returns it), file
 // exists with partial YAML (merges over defaults), and malformed YAML
-// (returns an error).
+// (is ignored so startup continues).
 func TestLoad(t *testing.T) {
 	t.Run("creates default when missing", func(t *testing.T) {
 		resetGlobalState(t)
@@ -65,7 +86,7 @@ func TestLoad(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Load() unexpected error: %v", err)
 		}
-		if cfg.Server.Address != "0.0.0.0" {
+		if cfg.Server.Address != "[::]" {
 			t.Errorf("Load() returned Server.Address = %q, want default", cfg.Server.Address)
 		}
 		if _, err := os.Stat(path); err != nil {
@@ -98,7 +119,7 @@ func TestLoad(t *testing.T) {
 		}
 	})
 
-	t.Run("malformed YAML returns error", func(t *testing.T) {
+	t.Run("malformed YAML is ignored", func(t *testing.T) {
 		resetGlobalState(t)
 		dir := t.TempDir()
 		path := filepath.Join(dir, "server.yml")
@@ -106,8 +127,12 @@ func TestLoad(t *testing.T) {
 			t.Fatalf("failed to write fixture config: %v", err)
 		}
 
-		if _, err := Load(path); err == nil {
-			t.Fatal("Load() expected error for malformed YAML, got nil")
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("Load() unexpected error for malformed YAML: %v", err)
+		}
+		if cfg.Server.Mode != "production" {
+			t.Fatalf("malformed configuration changed defaults: mode=%q", cfg.Server.Mode)
 		}
 	})
 }
@@ -117,7 +142,7 @@ func TestGet(t *testing.T) {
 	t.Run("nil current returns default", func(t *testing.T) {
 		resetGlobalState(t)
 		cfg := Get()
-		if cfg.Server.Address != "0.0.0.0" {
+		if cfg.Server.Address != "[::]" {
 			t.Errorf("Get() with no current = %+v, want default", cfg)
 		}
 	})
@@ -137,12 +162,8 @@ func TestGet(t *testing.T) {
 	})
 }
 
-// TestSave covers the no-config-loaded error path and the happy path
-// (writes a file, and the values it does serialize round-trip). It also
-// documents a known bug: generateConfigYAML does not serialize
-// Server.Mode or Server.UpdateBranch, so those fields silently revert to
-// defaults after a Save+Load round-trip. This is existing behavior, not
-// fixed here per instruction.
+// TestSave covers the no-config-loaded error path and verifies that the
+// writer keeps node settings while leaving area settings in their own files.
 func TestSave(t *testing.T) {
 	t.Run("no config loaded returns error", func(t *testing.T) {
 		resetGlobalState(t)
@@ -176,17 +197,15 @@ func TestSave(t *testing.T) {
 		if !contains(content, `port: "1234"`) {
 			t.Errorf("saved config missing port: %s", content)
 		}
-		if !contains(content, `fqdn: "example.com"`) {
+		if !contains(content, `fqdn: example.com`) {
 			t.Errorf("saved config missing fqdn: %s", content)
 		}
-		if !contains(content, `theme: "light"`) {
-			t.Errorf("saved config missing theme: %s", content)
+		if contains(content, "theme:") {
+			t.Errorf("saved node config unexpectedly contains area setting: %s", content)
 		}
 
-		// Known bug: Mode/UpdateBranch are silently dropped by
-		// generateConfigYAML, so they never appear in the file.
 		if contains(content, "update_branch") {
-			t.Error("unexpected: update_branch is now serialized (bug may have been fixed; update this test)")
+			t.Error("server.yml contains a key outside the node settings schema")
 		}
 	})
 }
@@ -250,6 +269,110 @@ func TestGetCORS(t *testing.T) {
 			t.Errorf("GetCORS() = %q, want %q", got, "https://example.com")
 		}
 	})
+}
+
+func TestMergedConfigurationLayers(t *testing.T) {
+	resetGlobalState(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(path, []byte("server:\n  mode: development\n  address: 127.0.0.1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dropInDir := filepath.Join(dir, "yaml.d")
+	if err := os.MkdirAll(dropInDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropInDir, "10-mode.yaml"), []byte("server:\n  mode: debug\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropInDir, "20-reset.yml"), []byte("server:\n  mode: null\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.Mode != "production" {
+		t.Fatalf("null did not reset to default: mode=%q", cfg.Server.Mode)
+	}
+	if len(cfg.Sources) != 4 || cfg.Sources[3] != filepath.Join(dir, "secrets.yml") {
+		t.Fatalf("loaded sources=%v, want server.yml, two drop-ins and generated secrets.yml", cfg.Sources)
+	}
+}
+
+func TestNullInsideListResetsContainingSetting(t *testing.T) {
+	defaults := defaultValues()
+	base := cloneMap(defaults)
+	basePath := "web.robots.allow"
+	lines := map[string]int{basePath: 4}
+	origins := map[string]sourceInfo{}
+	overlay := map[string]any{"web": map[string]any{"robots": map[string]any{"allow": []any{"/public", nil}}}}
+	merged := mergeValues(base, overlay, defaults, "", origins, lines, "yaml.d/web.yml")
+	got := stringSliceAt(merged, basePath)
+	want := stringSliceAt(defaults, basePath)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("null list entry left value %v, want default %v", got, want)
+	}
+}
+
+func TestEnvironmentReferenceAndPrivateModes(t *testing.T) {
+	resetGlobalState(t)
+	t.Setenv("TIMEZONES_TEST_FQDN", "config.example")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(path, []byte("server:\n  fqdn: ${TIMEZONES_TEST_FQDN}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.FQDN != "config.example" {
+		t.Fatalf("fqdn=%q, want environment substitution", cfg.Server.FQDN)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("server.yml mode=%#o, want 0600", info.Mode().Perm())
+	}
+	dropInInfo, err := os.Stat(filepath.Join(dir, "yaml.d"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dropInInfo.Mode().Perm() != 0700 {
+		t.Fatalf("yaml.d mode=%#o, want 0700", dropInInfo.Mode().Perm())
+	}
+}
+
+func TestParseBoolValues(t *testing.T) {
+	for _, test := range []struct {
+		value string
+		want  bool
+	}{
+		{"YES", true}, {"ok", true}, {"grant", true}, {"Nope", false}, {"deny", false},
+	} {
+		got, err := ParseBool(test.value, !test.want)
+		if err != nil || got != test.want {
+			t.Errorf("ParseBool(%q)=(%v,%v), want %v", test.value, got, err, test.want)
+		}
+	}
+	if _, err := ParseBool("maybe", false); err == nil || !strings.Contains(err.Error(), "invalid boolean") {
+		t.Fatalf("ParseBool(maybe) error=%v, want invalid boolean", err)
+	}
+}
+
+func TestInvalidNestedBooleanUsesDefault(t *testing.T) {
+	defaults := map[string]any{"server": map[string]any{"ssl": map[string]any{"enabled": false}}}
+	values := map[string]any{"server": map[string]any{"ssl": map[string]any{"enabled": "maybe"}}}
+
+	validateTypes(values, defaults, map[string]sourceInfo{"server.ssl.enabled": {file: "server.yml", line: 1}}, "")
+	value, exists := valueAt(values, "server.ssl.enabled")
+	got, ok := value.(bool)
+	if !exists || !ok || got {
+		t.Fatalf("server.ssl.enabled=%v, want default false", value)
+	}
 }
 
 // TestFormatStringSlice covers the empty-slice and populated-slice branches.
@@ -338,4 +461,384 @@ func TestMigrateYamlToYml(t *testing.T) {
 			t.Fatalf("migrateYamlToYml() unexpected error: %v", err)
 		}
 	})
+}
+
+func TestSchedulerMigrationRemovesUnsupportedTaskFields(t *testing.T) {
+	values := map[string]any{"server": map[string]any{"scheduler": map[string]any{"tasks": map[string]any{
+		"ssl_renewal": map[string]any{"enabled": false, "schedule": "0 3 * * *", "timeout": "2h", "renew_before": "7d"},
+		"legacy":      "weekly",
+	}}}}
+
+	migrated := migrateLegacyValues(values)
+	tasks := mapAt(migrated, "server.scheduler.tasks")
+	if _, exists := tasks["legacy"]; exists {
+		t.Fatal("bare-string scheduler task should be removed")
+	}
+	sslRenewal, ok := tasks["ssl_renewal"].(map[string]any)
+	if !ok {
+		t.Fatal("ssl_renewal task should remain a mapping")
+	}
+	if _, exists := sslRenewal["renew_before"]; exists {
+		t.Fatal("unsupported scheduler task key should be removed")
+	}
+	if got := sslRenewal["timeout"]; got != "2h" {
+		t.Errorf("scheduler task timeout = %v, want retained value %q", got, "2h")
+	}
+}
+
+func TestSchedulerTaskTimeoutDefaultsAndValidation(t *testing.T) {
+	defaults := defaultValues()
+	tasks := mapAt(defaults, "server.scheduler.tasks")
+	if got := nestedString(defaults, "server.scheduler.timezone"); got != "America/New_York" {
+		t.Errorf("scheduler timezone = %q, want America/New_York", got)
+	}
+	if got := nestedString(defaults, "server.scheduler.catch_up_window"); got != "1h" {
+		t.Errorf("scheduler catch-up window = %q, want 1h", got)
+	}
+	for _, name := range []string{
+		"ssl_renewal", "geoip_update", "blocklist_update", "security_cleanup", "keyserver_retry",
+		"cve_update", "update_check", "token_cleanup", "ip_block_cleanup", "log_rotation",
+		"backup_daily", "backup_hourly", "disk_check", "database_check", "healthcheck_self",
+		"tor_health", "i2p_health",
+	} {
+		if _, exists := tasks[name]; !exists {
+			t.Errorf("required scheduler task %q is missing", name)
+		}
+	}
+	for name, raw := range tasks {
+		task, ok := raw.(map[string]any)
+		if !ok {
+			t.Fatalf("default scheduler task %q is %T, want map", name, raw)
+		}
+		if got := task["timeout"]; got != "1h" {
+			t.Errorf("default scheduler task %q timeout = %v, want 1h", name, got)
+		}
+	}
+	backupHourly, ok := tasks["backup_hourly"].(map[string]any)
+	if !ok {
+		t.Fatal("backup_hourly task is missing")
+	}
+	if backupHourly["enabled"] != false || backupHourly["schedule"] != "@hourly" || backupHourly["timeout"] != "1h" {
+		t.Errorf("backup_hourly defaults = %#v, want disabled, @hourly, and 1h timeout", backupHourly)
+	}
+	if !validCronExpression("@hourly") {
+		t.Error("validCronExpression(@hourly) = false, want true")
+	}
+
+	values := cloneMap(defaults)
+	setValue(values, "server.scheduler.tasks.ssl_renewal.timeout", "invalid")
+	validated := validateValues(values, defaults, map[string]sourceInfo{
+		"server.scheduler.tasks.ssl_renewal.timeout": {file: "maintenance.yml", line: 3},
+	})
+	if got := nestedString(validated, "server.scheduler.tasks.ssl_renewal.timeout"); got != "1h" {
+		t.Errorf("invalid scheduler task timeout = %q, want default %q", got, "1h")
+	}
+
+	setValue(values, "server.scheduler.timezone", "not/a-zone")
+	setValue(values, "server.scheduler.catch_up_window", "0s")
+	validated = validateValues(values, defaults, map[string]sourceInfo{
+		"server.scheduler.timezone":        {file: "maintenance.yml", line: 4},
+		"server.scheduler.catch_up_window": {file: "maintenance.yml", line: 5},
+	})
+	if got := nestedString(validated, "server.scheduler.timezone"); got != "America/New_York" {
+		t.Errorf("invalid scheduler timezone = %q, want default America/New_York", got)
+	}
+	if got := nestedString(validated, "server.scheduler.catch_up_window"); got != "1h" {
+		t.Errorf("invalid scheduler catch-up window = %q, want default 1h", got)
+	}
+}
+
+func TestPART12ConfigurationDefaultsAndValidation(t *testing.T) {
+	defaults := defaultValues()
+	wantDefaults := map[string]any{
+		"server.update.branch":                            "stable",
+		"server.update.auto_install":                      false,
+		"server.update.defer_days":                        0,
+		"server.restore.max_archive_size":                 "20GB",
+		"server.restore.max_expanded_size":                "50GB",
+		"server.restore.max_files":                        1000000,
+		"server.restore.max_path_length":                  4096,
+		"server.import.max_archive_size":                  "1G",
+		"server.import.max_expanded_size":                 "4G",
+		"server.import.max_files":                         10000,
+		"server.import.max_file_size":                     "512M",
+		"server.import.max_ratio":                         100,
+		"server.tokens.cookie_max_age":                    "1y",
+		"server.tokens.idle_purge_days":                   0,
+		"server.tokens.max_linked":                        25,
+		"server.geoip.enabled":                            true,
+		"server.security.reports.retention_days":          365,
+		"server.notifications.database_error.failures":    3,
+		"server.notifications.disk_low.threshold_percent": 85,
+	}
+	for path, want := range wantDefaults {
+		if got := mustValueAt(defaults, path); !reflect.DeepEqual(got, want) {
+			t.Errorf("default %s = %#v, want %#v", path, got, want)
+		}
+	}
+
+	values := cloneMap(defaults)
+	setValue(values, "server.update.branch", "development")
+	setValue(values, "server.update.defer_days", 366)
+	setValue(values, "server.restore.max_archive_size", "invalid")
+	setValue(values, "server.import.max_ratio", 0)
+	setValue(values, "server.tokens.max_linked", 0)
+	setValue(values, "server.tokens.cookie_max_age", "0s")
+	setValue(values, "server.geoip.deny_countries", []any{"us", "CA"})
+	setValue(values, "server.security.reports.retention_days", 0)
+	validated := validateValues(values, defaults, map[string]sourceInfo{})
+	wantValidated := map[string]any{
+		"server.update.branch":                   "devel",
+		"server.update.defer_days":               0,
+		"server.restore.max_archive_size":        "20GB",
+		"server.import.max_ratio":                100,
+		"server.tokens.max_linked":               25,
+		"server.tokens.cookie_max_age":           "1y",
+		"server.geoip.deny_countries":            []any{},
+		"server.security.reports.retention_days": 365,
+	}
+	for path, want := range wantValidated {
+		if got := mustValueAt(validated, path); !reflect.DeepEqual(got, want) {
+			t.Errorf("validated %s = %#v, want %#v", path, got, want)
+		}
+	}
+}
+
+func TestUnknownConfigKeysWarnAndAreIgnored(t *testing.T) {
+	tests := []struct {
+		name        string
+		values      map[string]any
+		source      string
+		wantWarning string
+	}{
+		{
+			name:        "unknown key under known section",
+			values:      map[string]any{"server": map[string]any{"limits": map[string]any{"mystery": true}}},
+			source:      "web.yml",
+			wantWarning: "key server.limits.mystery",
+		},
+		{
+			name: "project section in app file",
+			values: map[string]any{"timezone_data": map[string]any{
+				"source": "embedded",
+			}},
+			source: "app.yml",
+		},
+		{
+			name: "documented CLI download settings",
+			values: map[string]any{"cli": map[string]any{"binary_download": map[string]any{
+				"dir": "{data_dir}/cli", "require_auth": false,
+			}}},
+			source: "maintenance.yml",
+		},
+		{
+			name: "unknown CLI download setting",
+			values: map[string]any{"cli": map[string]any{"binary_download": map[string]any{
+				"unexpected": true,
+			}}},
+			source:      "maintenance.yml",
+			wantWarning: "key cli.binary_download.unexpected",
+		},
+		{
+			name: "documented web security settings",
+			values: map[string]any{"web": map[string]any{"security": map[string]any{
+				"report_url": "https://example.test/security", "keyservers": []any{"keys.openpgp.org"},
+				"expires": "{1year}", "policy": "Disclosure policy",
+			}}},
+			source: "web.yml",
+		},
+		{
+			name: "unknown web security setting",
+			values: map[string]any{"web": map[string]any{"security": map[string]any{
+				"publish_pgp_key": false,
+			}}},
+			source:      "web.yml",
+			wantWarning: "key web.security.publish_pgp_key",
+		},
+		{
+			name: "operator page content with language map",
+			values: map[string]any{"server": map[string]any{"branding": map[string]any{"content": map[string]any{
+				"about": map[string]any{"format": "md", "body": map[string]any{"default": "About", "fr": "À propos"}},
+			}}}},
+			source: "branding.yml",
+		},
+		{
+			name: "unknown operator content entry",
+			values: map[string]any{"server": map[string]any{"branding": map[string]any{"content": map[string]any{
+				"custom": map[string]any{"format": "md", "body": "extension"},
+			}}}},
+			source:      "branding.yml",
+			wantWarning: "key server.branding.content.custom",
+		},
+		{
+			name: "legacy section unknown key is preserved",
+			values: map[string]any{"server": map[string]any{"logging": map[string]any{
+				"operator_extension": "keep",
+			}}},
+			source:      "server.yml",
+			wantWarning: "key server.logging",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			previousWriter := log.Writer()
+			var output bytes.Buffer
+			log.SetOutput(&output)
+			t.Cleanup(func() { log.SetOutput(previousWriter) })
+			warnUnknownConfigKeys(test.values, test.source, map[string]int{
+				"server.limits.mystery":          7,
+				"cli.binary_download.unexpected": 8,
+				"web.security.publish_pgp_key":   9,
+				"server.branding.content.custom": 4,
+			})
+			if test.wantWarning == "" && output.Len() != 0 {
+				t.Fatalf("unexpected warning: %s", output.String())
+			}
+			if test.wantWarning != "" && !strings.Contains(output.String(), test.wantWarning) {
+				t.Fatalf("warning output %q does not contain %q", output.String(), test.wantWarning)
+			}
+			if test.name == "legacy section unknown key is preserved" {
+				if _, exists := valueAt(test.values, "server.logging.operator_extension"); !exists {
+					t.Fatal("legacy unknown key was removed")
+				}
+			}
+		})
+	}
+}
+
+func TestUnknownConfigKeyDoesNotPreventLoading(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.yml")
+	if err := os.WriteFile(path, []byte("server:\n  limits:\n    mystery: true\n"), 0o600); err != nil {
+		t.Fatalf("write test config: %v", err)
+	}
+	cfg, err := loadMerged(path, false)
+	if err != nil {
+		t.Fatalf("load config with an unknown key: %v", err)
+	}
+	if cfg == nil {
+		t.Fatal("load config with an unknown key returned nil config")
+	}
+}
+
+func TestSecretConnectionURLDetection(t *testing.T) {
+	for _, test := range []struct {
+		url  string
+		want bool
+	}{
+		{"redis://cache.example:6379/0", false},
+		{"redis://:p@ss@cache.example:6379/0", true},
+		{"libsql://db.example?authToken=token", true},
+		{"libsql://db.example?%61uthToken=token", true},
+	} {
+		if got := hasURLCredential(test.url); got != test.want {
+			t.Errorf("hasURLCredential(%q)=%v, want %v", test.url, got, test.want)
+		}
+	}
+}
+
+func TestInitOnlyEnvironmentSeedsFirstRunOnly(t *testing.T) {
+	resetGlobalState(t)
+	for _, name := range []string{"MODE", "SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM_NAME", "SMTP_FROM_EMAIL", "SMTP_TLS", "SMTP_PORT", "DATABASE_URL", "CACHE_URL"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("PORT", "12345")
+	t.Setenv("LISTEN", "127.0.0.1")
+	t.Setenv("APPLICATION_NAME", "Zone Desk")
+	t.Setenv("APPLICATION_TAGLINE", "World clock reference")
+	t.Setenv("DATABASE_DRIVER", "sqlite")
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.yml")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() first run: %v", err)
+	}
+	if cfg.Server.Port != "12345" || cfg.Server.Address != "127.0.0.1" {
+		t.Fatalf("first-run listener config = %q/%q, want 12345/127.0.0.1", cfg.Server.Port, cfg.Server.Address)
+	}
+	if got := nestedString(cfg.Values, "server.branding.title"); got != "Zone Desk" {
+		t.Fatalf("branding title = %q, want first-run application name", got)
+	}
+	if got := nestedString(cfg.Values, "server.branding.description"); got != "World clock reference" {
+		t.Fatalf("branding description = %q, want first-run tagline", got)
+	}
+
+	t.Setenv("PORT", "23456")
+	t.Setenv("LISTEN", "0.0.0.0")
+	t.Setenv("APPLICATION_NAME", "Changed")
+	t.Setenv("APPLICATION_TAGLINE", "Changed")
+	cfg, err = Reload()
+	if err != nil {
+		t.Fatalf("Reload() after environment change: %v", err)
+	}
+	if cfg.Server.Port != "12345" || cfg.Server.Address != "127.0.0.1" || nestedString(cfg.Values, "server.branding.title") != "Zone Desk" {
+		t.Fatalf("init-only values changed after reload: port=%q address=%q title=%q", cfg.Server.Port, cfg.Server.Address, nestedString(cfg.Values, "server.branding.title"))
+	}
+}
+
+func TestReloadUsesDefaultsAfterServerConfigRemoval(t *testing.T) {
+	resetGlobalState(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(path, []byte("server:\n  mode: development\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Reload()
+	if err != nil {
+		t.Fatalf("Reload() after removing server.yml: %v", err)
+	}
+	if cfg.Server.Mode != "production" {
+		t.Fatalf("removed configuration remained active: mode=%q", cfg.Server.Mode)
+	}
+}
+
+func TestDatabaseDriverURLAliases(t *testing.T) {
+	for scheme, want := range map[string]string{
+		"libsql": "libsql", "turso": "libsql", "https": "libsql",
+		"sqlite": "sqlite", "sqlite2": "sqlite", "sqlite3": "sqlite", "file": "sqlite",
+		"redis": "", "": "",
+	} {
+		if got := databaseDriverForURL(scheme); got != want {
+			t.Errorf("databaseDriverForURL(%q)=%q, want %q", scheme, got, want)
+		}
+	}
+	if !sameDatabaseDriver("sqlite3", "sqlite") || !sameDatabaseDriver("turso", "libsql") || sameDatabaseDriver("sqlite", "libsql") {
+		t.Fatal("database driver aliases were not normalized")
+	}
+}
+
+func TestBackupRetentionValidation(t *testing.T) {
+	defaults := defaultValues()
+	values := cloneMap(defaults)
+	setValue(values, "server.backup.retention.max_backups", 0)
+	setValue(values, "server.backup.retention.keep_weekly", -2)
+	setValue(values, "server.backup.retention.max_total_size", "150%")
+	validated := validateValues(values, defaults, map[string]sourceInfo{})
+	if got := valueAtInt(validated, "server.backup.retention.max_backups"); got != 1 {
+		t.Fatalf("invalid max_backups = %d, want default 1", got)
+	}
+	if got := valueAtInt(validated, "server.backup.retention.keep_weekly"); got != 0 {
+		t.Fatalf("invalid keep_weekly = %d, want default 0", got)
+	}
+	if got := nestedString(validated, "server.backup.retention.max_total_size"); got != "10%" {
+		t.Fatalf("invalid max_total_size = %q, want default 10%%", got)
+	}
+
+	setValue(validated, "server.backup.retention.max_total_size", "off")
+	validateBackupRetention(validated, defaults, map[string]sourceInfo{})
+	if got := nestedString(validated, "server.backup.retention.max_total_size"); got != "0" {
+		t.Fatalf("disabled max_total_size = %q, want 0", got)
+	}
+}
+
+func valueAtInt(values map[string]any, path string) int {
+	value, _ := valueAt(values, path)
+	parsed, _ := integerValue(value)
+	return parsed
 }

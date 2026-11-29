@@ -1,36 +1,63 @@
 package config
 
 import (
-	"fmt"
-	"log"
-	"os"
-	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
-
-	"gopkg.in/yaml.v3"
 )
 
-// Config represents the complete server configuration
+// Config is the merged server configuration. Values retains the complete
+// nested configuration tree while the named fields preserve the existing
+// server package API.
 type Config struct {
 	Server      ServerConfig      `yaml:"server"`
 	WebUI       WebUIConfig       `yaml:"web-ui"`
 	WebRobots   WebRobotsConfig   `yaml:"web-robots"`
 	WebSecurity WebSecurityConfig `yaml:"web-security"`
+	Values      map[string]any    `yaml:"-"`
+	Sources     []string          `yaml:"-"`
 }
 
-// ServerConfig contains server-related settings
+// ServerConfig contains listener settings and common subsystem settings.
 type ServerConfig struct {
-	Port         string        `yaml:"port"`
-	FQDN         string        `yaml:"fqdn"`
-	Address      string        `yaml:"address"`
-	Mode         string        `yaml:"mode"`
-	UpdateBranch string        `yaml:"update_branch"`
-	Metrics      MetricsConfig `yaml:"metrics"`
-	Logging      LoggingConfig `yaml:"logging"`
+	Port          string         `yaml:"port"`
+	FQDN          string         `yaml:"fqdn"`
+	Address       string         `yaml:"address"`
+	Mode          string         `yaml:"mode"`
+	UpdateBranch  string         `yaml:"update_branch"`
+	APIVersion    string         `yaml:"api_version"`
+	BaseURL       string         `yaml:"baseurl"`
+	PIDFile       bool           `yaml:"pidfile"`
+	Daemonize     bool           `yaml:"daemonize"`
+	Metrics       MetricsConfig  `yaml:"metrics"`
+	Logging       LoggingConfig  `yaml:"logs"`
+	Database      map[string]any `yaml:"database"`
+	Cache         map[string]any `yaml:"cache"`
+	SSL           map[string]any `yaml:"ssl"`
+	Limits        map[string]any `yaml:"limits"`
+	Compression   map[string]any `yaml:"compression"`
+	TrustedProxy  map[string]any `yaml:"trusted_proxies"`
+	CORS          map[string]any `yaml:"cors"`
+	CSRF          map[string]any `yaml:"csrf"`
+	URLDetection  map[string]any `yaml:"url_detection"`
+	Healthz       map[string]any `yaml:"healthz"`
+	Tor           map[string]any `yaml:"tor"`
+	I2P           map[string]any `yaml:"i2p"`
+	Branding      map[string]any `yaml:"branding"`
+	SEO           map[string]any `yaml:"seo"`
+	Tracking      map[string]any `yaml:"tracking"`
+	Privacy       map[string]any `yaml:"privacy"`
+	Contact       map[string]any `yaml:"contact"`
+	Security      map[string]any `yaml:"security"`
+	RateLimit     map[string]any `yaml:"rate_limit"`
+	Scheduler     map[string]any `yaml:"scheduler"`
+	Backup        map[string]any `yaml:"backup"`
+	Notifications map[string]any `yaml:"notifications"`
+	I18N          map[string]any `yaml:"i18n"`
+	Debug         map[string]any `yaml:"debug"`
 }
 
-// MetricsConfig contains metrics settings
+// MetricsConfig is retained for callers using the original settings shape.
 type MetricsConfig struct {
 	Enabled       bool   `yaml:"enabled"`
 	Endpoint      string `yaml:"endpoint"`
@@ -38,13 +65,13 @@ type MetricsConfig struct {
 	IncludeApp    bool   `yaml:"include_app"`
 }
 
-// LoggingConfig contains logging settings
+// LoggingConfig retains common log settings used by existing callers.
 type LoggingConfig struct {
 	AccessFormat string `yaml:"access_format"`
 	Level        string `yaml:"level"`
 }
 
-// WebUIConfig contains web UI settings
+// WebUIConfig contains browser theme and announcement settings.
 type WebUIConfig struct {
 	Theme         string              `yaml:"theme"`
 	Logo          string              `yaml:"logo"`
@@ -52,19 +79,19 @@ type WebUIConfig struct {
 	Notifications NotificationsConfig `yaml:"notifications"`
 }
 
-// NotificationsConfig contains notification settings
+// NotificationsConfig contains legacy announcement settings.
 type NotificationsConfig struct {
 	Enabled       bool     `yaml:"enabled"`
 	Announcements []string `yaml:"announcements"`
 }
 
-// WebRobotsConfig contains robots.txt settings
+// WebRobotsConfig contains robots.txt path policy.
 type WebRobotsConfig struct {
 	Allow []string `yaml:"allow"`
 	Deny  []string `yaml:"deny"`
 }
 
-// WebSecurityConfig contains security settings
+// WebSecurityConfig contains legacy public-web settings.
 type WebSecurityConfig struct {
 	Admin string `yaml:"admin"`
 	CORS  string `yaml:"cors"`
@@ -76,82 +103,15 @@ var (
 	configPath string
 )
 
-// DefaultConfig returns the default configuration
+// DefaultConfig returns a fresh config with the built-in settings required by
+// the current server consumers. The complete untyped tree is retained so new
+// sections can be consumed without lossy unmarshalling.
 func DefaultConfig() *Config {
-	return &Config{
-		Server: ServerConfig{
-			Port:         "",
-			FQDN:         "",
-			Address:      "0.0.0.0",
-			Mode:         "production",
-			UpdateBranch: "stable",
-			Metrics: MetricsConfig{
-				Enabled:       false,
-				Endpoint:      "/metrics",
-				IncludeSystem: true,
-				IncludeApp:    true,
-			},
-			Logging: LoggingConfig{
-				AccessFormat: "apache",
-				Level:        "info",
-			},
-		},
-		WebUI: WebUIConfig{
-			Theme:   "dark",
-			Logo:    "",
-			Favicon: "",
-			Notifications: NotificationsConfig{
-				Enabled:       true,
-				Announcements: []string{},
-			},
-		},
-		WebRobots: WebRobotsConfig{
-			Allow: []string{"/", "/api"},
-			Deny:  []string{"/debug"},
-		},
-		WebSecurity: WebSecurityConfig{
-			Admin: "",
-			CORS:  "*",
-		},
-	}
+	values := defaultValues()
+	return configFromValues(values, nil)
 }
 
-// Load loads configuration from a YAML file
-func Load(path string) (*Config, error) {
-	mu.Lock()
-	defer mu.Unlock()
-
-	// Migrate .yaml to .yml if needed
-	if err := migrateYamlToYml(path); err != nil {
-		log.Printf("Warning: Config migration failed: %v", err)
-	}
-
-	configPath = path
-
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		cfg := DefaultConfig()
-		if err := saveConfig(cfg, path); err != nil {
-			return nil, fmt.Errorf("failed to create default config: %w", err)
-		}
-		current = cfg
-		return cfg, nil
-	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read config file: %w", err)
-	}
-
-	cfg := DefaultConfig()
-	if err := yaml.Unmarshal(data, cfg); err != nil {
-		return nil, fmt.Errorf("failed to parse config file: %w", err)
-	}
-
-	current = cfg
-	return cfg, nil
-}
-
-// Get returns the current configuration
+// Get returns the current configuration or the built-in defaults.
 func Get() *Config {
 	mu.RLock()
 	defer mu.RUnlock()
@@ -161,141 +121,38 @@ func Get() *Config {
 	return current
 }
 
-// Save saves the current configuration to file
-func Save() error {
-	mu.Lock()
-	defer mu.Unlock()
-	if current == nil || configPath == "" {
-		return fmt.Errorf("no configuration loaded")
-	}
-	return saveConfig(current, configPath)
-}
-
-// saveConfig writes configuration to a YAML file
-func saveConfig(cfg *Config, path string) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("failed to create config directory: %w", err)
-	}
-
-	content := generateConfigYAML(cfg)
-	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
-		return fmt.Errorf("failed to write config file: %w", err)
-	}
-
-	return nil
-}
-
-// generateConfigYAML generates YAML content with comments
-func generateConfigYAML(cfg *Config) string {
-	return fmt.Sprintf(`# Timezones API Server Configuration
-# Documentation: https://github.com/apimgr/timezones
-
-server:
-  port: "%s"
-  fqdn: "%s"
-  address: "%s"
-
-  metrics:
-    enabled: %t
-    endpoint: "%s"
-    include_system: %t
-    include_app: %t
-
-  logging:
-    access_format: "%s"
-    level: "%s"
-
-web-ui:
-  theme: "%s"
-  logo: "%s"
-  favicon: "%s"
-  notifications:
-    enabled: %t
-    announcements: %s
-
-web-robots:
-  allow: %s
-  deny: %s
-
-web-security:
-  admin: "%s"
-  cors: "%s"
-`,
-		cfg.Server.Port,
-		cfg.Server.FQDN,
-		cfg.Server.Address,
-		cfg.Server.Metrics.Enabled,
-		cfg.Server.Metrics.Endpoint,
-		cfg.Server.Metrics.IncludeSystem,
-		cfg.Server.Metrics.IncludeApp,
-		cfg.Server.Logging.AccessFormat,
-		cfg.Server.Logging.Level,
-		cfg.WebUI.Theme,
-		cfg.WebUI.Logo,
-		cfg.WebUI.Favicon,
-		cfg.WebUI.Notifications.Enabled,
-		formatStringSlice(cfg.WebUI.Notifications.Announcements),
-		formatStringSlice(cfg.WebRobots.Allow),
-		formatStringSlice(cfg.WebRobots.Deny),
-		cfg.WebSecurity.Admin,
-		cfg.WebSecurity.CORS,
-	)
-}
-
-func formatStringSlice(s []string) string {
-	if len(s) == 0 {
-		return "[]"
-	}
-	result := "["
-	for i, v := range s {
-		if i > 0 {
-			result += ", "
-		}
-		result += fmt.Sprintf("\"%s\"", v)
-	}
-	result += "]"
-	return result
-}
-
-// GetTheme returns the current theme
+// GetTheme returns the current UI theme.
 func GetTheme() string {
-	cfg := Get()
-	return cfg.WebUI.Theme
+	return Get().WebUI.Theme
 }
 
-// GetCORS returns the CORS setting
+// GetCORS returns the configured CORS policy.
 func GetCORS() string {
-	cfg := Get()
-	if cfg.WebSecurity.CORS == "" {
+	value := Get().WebSecurity.CORS
+	value = strings.TrimSpace(value)
+	if value == "" {
+		origins := stringSliceAt(Get().Values, "server.cors.allowed_origins")
+		if len(origins) == 1 && origins[0] == "" {
+			return ""
+		}
 		return "*"
 	}
-	return cfg.WebSecurity.CORS
+	return value
 }
 
-// migrateYamlToYml migrates old .yaml config files to .yml
-func migrateYamlToYml(path string) error {
-	// Only migrate if the target path ends with .yml
-	if !strings.HasSuffix(path, ".yml") {
-		return nil
+func formatStringSlice(values []string) string {
+	if len(values) == 0 {
+		return "[]"
 	}
 
-	// Check if .yml file already exists
-	if _, err := os.Stat(path); err == nil {
-		return nil // .yml file exists, no migration needed
+	var result strings.Builder
+	result.WriteByte('[')
+	for index, value := range values {
+		if index > 0 {
+			result.WriteString(", ")
+		}
+		result.WriteString(strconv.Quote(value))
 	}
-
-	// Look for .yaml version
-	yamlPath := strings.TrimSuffix(path, ".yml") + ".yaml"
-	if _, err := os.Stat(yamlPath); os.IsNotExist(err) {
-		return nil // .yaml file doesn't exist, nothing to migrate
-	}
-
-	// Migrate: rename .yaml to .yml
-	if err := os.Rename(yamlPath, path); err != nil {
-		return fmt.Errorf("failed to migrate %s to %s: %w", yamlPath, path, err)
-	}
-
-	log.Printf("✅ Migrated config: %s → %s", yamlPath, path)
-	return nil
+	result.WriteByte(']')
+	return result.String()
 }

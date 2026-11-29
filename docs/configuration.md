@@ -97,6 +97,9 @@ String values also support environment interpolation as `${NAME}` or
 | `server.rate_limit.strict.requests` / `window` | `10` / `900` |
 | `server.rate_limit.auth_failures.requests` / `window` | `5` / `900` |
 | `server.rate_limit.global_burst` | `240` |
+| `server.csrf.enabled` / `secure` / `exempt_paths` | `true` / `auto` / `[]` |
+| `server.url_detection.learning` / `min_samples` / `sample_window` | `true` / `3` / `5m` |
+| `server.url_detection.log_changes` / `live_reload` | `true` / `true` |
 
 The two bucket settings are lists of numeric histogram boundaries. Rate-limit
 window values are seconds. Empty token settings do not create credentials.
@@ -176,6 +179,7 @@ when SMTP is configured (address and message); and user-initiated sharing
 | Setting | Default |
 |---|---|
 | `server.security.encryption_key` / `encryption_key_version` | `""` / `0` |
+| `server.security.reports.retention_days` | `365` days after a report is closed |
 | `server.security.blocklists.enabled` | `true` |
 | `server.security.blocklists.auto_update` | `true` |
 | `server.security.blocklists.action` | `reject` |
@@ -183,6 +187,9 @@ when SMTP is configured (address and message); and user-initiated sharing
 | `server.security.blocklists.log_blocked` | `true` |
 | `server.security.blocklists.extra_sources` | `[]` |
 | `server.security.allowlist` | `[]` (list of `{cidr, description}` entries) |
+| `server.csrf.enabled` | `true` (set `false` only for deployments without browser forms) |
+| `server.csrf.secure` | `auto` (set the CSRF cookie's Secure attribute from the request scheme; accepts `true` or `false`) |
+| `server.csrf.exempt_paths` | `[]` (frontend paths only; glob patterns) |
 | `web.security.report_url` | GitHub private vulnerability reporting URL |
 | `web.security.keyservers` | `[]` publishes nowhere; configure bare host names to publish the PGP public key |
 | `web.security.expires` | One year after PGP key generation |
@@ -207,27 +214,70 @@ when SMTP is configured (address and message); and user-initiated sharing
 | `server.contact.dpo.name` / `email` | `""` / `""` |
 | `server.contact.general.email` | `""` |
 | `server.contact.general.webhooks.telegram` / `discord` / `slack` / `generic` | `""` each |
+| `server.tokens.cookie_max_age` | `1y` (365 days) |
+| `server.tokens.idle_purge_days` | `0` (disabled) |
+| `server.tokens.max_linked` | `25` active linked tokens per owner |
+| `server.geoip.enabled` | `true` |
+| `server.geoip.deny_countries` / `allow_countries` / `presets` | `[]` / `[]` / `{}` |
+| `server.notifications.webui.position` | `top-right` |
+| `server.notifications.webui.duration` / `warning_duration` | `3` / `5` seconds (`0` means manual dismissal) |
+| `server.notifications.database_error.enabled` / `failures` / `repeat` | `true` / `3` / `24h` |
+| `server.notifications.disk_low.enabled` / `threshold_percent` / `repeat` | `true` / `85` / `24h` |
+| `server.notifications.email.events.startup` / `shutdown` | `false` / `false` |
+| `server.notifications.email.events.backup_complete` / `backup_failed` | `false` / `true` |
+| `server.notifications.email.events.ssl_expiring` / `ssl_renewed` / `ssl_renewal_failed` | `true` / `false` / `true` |
+| `server.notifications.email.events.security_alert` / `scheduler_error` | `true` / `true` |
+| `server.notifications.email.events.update_available` / `update_installed` / `update_failed` / `update_staged` | `false` / `true` / `true` / `true` |
 | `server.i18n.default_language` | `en` |
 | `server.i18n.available_languages` | `[en, es, fr, de, it, ar]` |
 
+### Updates, restore, and import limits
+
+| Setting | Default |
+|---|---|
+| `server.update.branch` | `stable` (`daily`, `rolling`, `dev`, and `development` normalize to `devel`) |
+| `server.update.auto_install` | `false` |
+| `server.update.defer_days` | `0` (0–365 days) |
+| `server.update.cli_min_version` | `""` (no minimum) |
+| `server.restore.max_archive_size` / `max_expanded_size` | `20GB` / `50GB` |
+| `server.restore.max_files` / `max_path_length` | `1000000` / `4096` |
+| `server.import.max_archive_size` / `max_expanded_size` | `1G` / `4G` |
+| `server.import.max_files` / `max_file_size` / `max_ratio` | `10000` / `512M` / `100` |
+
+Restore and import limits accept positive size values and positive integer
+counts. GeoIP country lists accept unique uppercase ISO 3166-1 alpha-2 codes;
+named presets are empty by default and never apply automatically.
+
 ### Scheduled tasks
+
+`server.scheduler.timezone` defaults to `America/New_York`, and
+`server.scheduler.catch_up_window` defaults to `1h`. An invalid zone or
+duration is replaced with the corresponding default. The scheduler is always
+running; individual task `enabled` settings cannot disable mandatory tasks.
 
 | Task setting | Default |
 |---|---|
-| `server.scheduler.tasks.geoip_update.enabled` / `schedule` / `retry_on_fail` / `retry_delay` | `true` / `0 3 * * 0` / `true` / `1h` |
+| `server.scheduler.tasks.ssl_renewal.enabled` / `schedule` | `true` / `0 3 * * *` |
+| `server.scheduler.tasks.geoip_update.enabled` / `schedule` | `true` / `0 3 * * 0` |
 | `server.scheduler.tasks.blocklist_update.enabled` / `schedule` / `retry_on_fail` / `retry_delay` | `true` / `0 4 * * *` / `true` / `1h` |
+| `server.scheduler.tasks.security_cleanup.enabled` / `schedule` | `true` / `30 3 * * *` |
+| `server.scheduler.tasks.keyserver_retry.enabled` / `schedule` | `true` / `@every 15m` |
 | `server.scheduler.tasks.cve_update.enabled` / `schedule` / `retry_on_fail` / `retry_delay` | `true` / `0 5 * * *` / `true` / `1h` |
+| `server.scheduler.tasks.update_check.enabled` / `schedule` | `true` / `0 6 * * *` |
 | `server.scheduler.tasks.log_rotation.enabled` / `schedule` | `true` / `0 0 * * *` |
-| `server.scheduler.tasks.token_cleanup.enabled` / `schedule` | `true` / `*/15 * * * *` |
+| `server.scheduler.tasks.token_cleanup.enabled` / `schedule` | `true` / `@every 15m` |
+| `server.scheduler.tasks.ip_block_cleanup.enabled` / `schedule` | `true` / `@every 1m` |
 | `server.scheduler.tasks.backup_daily.enabled` / `schedule` | `true` / `0 2 * * *` |
 | `server.scheduler.tasks.backup_hourly.enabled` / `schedule` | `false` / `@hourly` |
-| `server.scheduler.tasks.ssl_renewal.enabled` / `schedule` | `true` / `0 3 * * *` |
-| `server.scheduler.tasks.health_check.enabled` / `schedule` | `true` / `*/5 * * * *` |
-| `server.scheduler.tasks.tor_health.enabled` / `schedule` | `true` / `*/10 * * * *` |
+| `server.scheduler.tasks.disk_check.enabled` / `schedule` | `true` / `@every 5m` |
+| `server.scheduler.tasks.database_check.enabled` / `schedule` | `true` / `@every 1m` |
+| `server.scheduler.tasks.healthcheck_self.enabled` / `schedule` | `true` / `@every 5m` |
+| `server.scheduler.tasks.tor_health.enabled` / `schedule` | `true` / `@every 10m` |
+| `server.scheduler.tasks.i2p_health.enabled` / `schedule` | `true` / `@every 10m` |
 
 Every task also accepts `server.scheduler.tasks.{id}.timeout`, a positive
-duration that defaults to `1h` and limits one run. Schedules use cron
-expressions.
+duration that defaults to `1h` and limits one run. Schedules accept cron
+expressions and the `@hourly` / `@every` forms documented in AI.md PART 18.
 
 ### Maintenance defaults
 
@@ -369,26 +419,33 @@ Explicitly read variables are:
 
 | Flag | Effect |
 |---|---|
-| `--port` | Listener port |
-| `--address` | Listener address |
+| `--help`, `-h` | Show server help; command help is available with `--help` on that command |
+| `--version`, `-v` | Print build version information |
+| `--status` | Show server status and health |
+| `--shell completions [SHELL]` | Print shell completions; detects the shell when omitted |
+| `--shell init [SHELL]` | Print shell initialization for `eval`; detects the shell when omitted |
+| `--mode {production\|development\|debug}` | Select application mode; default is `production` |
 | `--config` | Configuration directory |
 | `--data` | Data directory |
 | `--cache` | Cache directory |
 | `--log` | Log directory |
 | `--backup` | Backup directory |
-| `--mode` | Runtime mode |
+| `--pid` | PID file path |
+| `--address` | Listener address; defaults to `[::]`, with `0.0.0.0` when IPv6 is unavailable |
+| `--port` | Listener port; defaults to an unused 64xxx port on hosts and `80` in an application container |
+| `--baseurl` | URL path prefix; default is `/` |
+| `--daemon` | Detach from the terminal where supported |
+| `--debug` | Enable debug mode |
 | `--i2p[=BOOL]` | Override whether to start I2P; default is on in an application container when not explicitly configured |
-| `--version` | Print build version information |
-| `--status` | Check the configured health endpoint |
-| `--help` | Print usage |
+| `--color {auto\|yes\|no}` | Select output color behavior; default is automatic and respects `NO_COLOR` |
+| `--lang CODE` | Select output language; default is automatic from `LANG` |
 | `--service {--install,--uninstall,--disable,start,stop,restart,reload,--help}` | Service manager operation |
-| `--maintenance on` / `--maintenance off` | Enable or disable runtime maintenance mode |
-| `--maintenance token list` / `revoke PREFIX [--yes]` | List token metadata or revoke a token |
-| `--maintenance secret rotate encryption_key` | Rotate the at-rest AES-256-GCM key; requires typed confirmation and re-encrypts dependent stored values |
-| `--maintenance security list [--status STATUS]` / `show ID` / `export ID [--output FILE]` / `update ID [options]` | Manage security reports; with working SMTP, a changed status sends the researcher a notice without report content |
-| `--maintenance pgp generate` / `rotate` / `publish` / `export` / `import` / `delete` | Manage the PGP key |
-| `--maintenance scheduler list` / `show` / `run` / `enable` / `disable` / `history` | Manage scheduler tasks |
+| `--maintenance {backup,restore,update,mode,setup,pgp,security,secret,token,data,compliance,scheduler,email,tor,--help} [value/action]` | Run an operator maintenance command; see `timezones --maintenance --help` for subcommands |
 | `--update [check\|yes\|branch stable\|beta\|devel]` | Check or apply an update |
+
+`--service` accepts exactly one command value: `start`, `restart`, `stop`,
+`reload`, `--install`, `--uninstall`, `--disable`, or `--help`. See the server
+binary's `--help` output for the complete top-level flag summary.
 
 ### `timezones-cli`
 

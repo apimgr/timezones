@@ -1,0 +1,60 @@
+name: timezones
+
+x-logging: &default-logging
+  options:
+    max-size: "5m"
+    max-file: "1"
+  driver: json-file
+
+services:
+  timezones:
+    image: ghcr.io/apimgr/timezones:devel
+    container_name: timezones-app
+    hostname: timezones
+    restart: "no"
+    pull_policy: always
+    logging: *default-logging
+    environment:
+      PORT: 80
+      DEBUG: true
+      MODE: development
+      TZ: ${TZ:-America/New_York}
+      CACHE_URL: valkey://timezones-cache:6379
+    volumes:
+      - ./volumes/config:/config:z
+      - ./volumes/data:/data:z
+    ports:
+      - "172.17.0.1:64581:80"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/timezones", "--status"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    depends_on:
+      timezones-cache:
+        condition: service_healthy
+    networks:
+      - timezones
+
+  timezones-cache:
+    image: valkey/valkey:alpine
+    pull_policy: always
+    container_name: timezones-cache
+    restart: "no"
+    logging: *default-logging
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - timezones
+
+networks:
+  timezones:
+    name: timezones
+    external: false

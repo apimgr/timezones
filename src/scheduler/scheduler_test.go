@@ -1,243 +1,261 @@
 package scheduler
 
 import (
+	"bytes"
+	"context"
 	"errors"
-	"sync"
+	"log"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/apimgr/timezones/src/database"
 )
 
-// TestNew verifies a fresh scheduler has no tasks and is not running.
-func TestNew(t *testing.T) {
-	s := New()
-	if s == nil {
-		t.Fatal("New() returned nil")
+func openSchedulerTestStore(t *testing.T) *database.Store {
+	t.Helper()
+	store, err := database.Open(context.Background(), database.Options{Driver: "sqlite", Path: filepath.Join(t.TempDir(), "scheduler.db")})
+	if err != nil {
+		t.Fatalf("open scheduler database: %v", err)
 	}
-	if len(s.GetTasks()) != 0 {
-		t.Errorf("GetTasks() = %v, want empty", s.GetTasks())
+	t.Cleanup(func() { _ = store.Close() })
+	return store
+}
+
+func TestSchedulerRunningLifecycle(t *testing.T) {
+	scheduler, err := NewScheduler(context.Background(), openSchedulerTestStore(t), "UTC", nil, time.Hour, log.New(&bytes.Buffer{}, "", 0))
+	if err != nil {
+		t.Fatalf("NewScheduler() error = %v", err)
+	}
+	if scheduler.IsRunning() {
+		t.Fatal("new scheduler reports running before Start")
+	}
+	scheduler.Start()
+	if !scheduler.IsRunning() {
+		t.Fatal("started scheduler does not report running")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := scheduler.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown() error = %v", err)
+	}
+	if scheduler.IsRunning() {
+		t.Fatal("shut down scheduler reports running")
 	}
 }
 
-// TestAddRemoveTask covers adding, retrieving, and removing a task.
-func TestAddRemoveTask(t *testing.T) {
-	s := New()
-	s.AddTask("noop", time.Hour, func() error { return nil })
-
-	tasks := s.GetTasks()
-	if len(tasks) != 1 {
-		t.Fatalf("GetTasks() = %v, want 1 entry", tasks)
+func TestParseScheduleAndNextRun(t *testing.T) {
+	location, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if tasks[0].Name != "noop" {
-		t.Errorf("task name = %q, want %q", tasks[0].Name, "noop")
-	}
-	if !tasks[0].Enabled {
-		t.Error("newly added task should be Enabled")
-	}
-	if tasks[0].Interval != time.Hour {
-		t.Errorf("task interval = %v, want %v", tasks[0].Interval, time.Hour)
-	}
-
-	s.RemoveTask("noop")
-	if len(s.GetTasks()) != 0 {
-		t.Errorf("GetTasks() after RemoveTask = %v, want empty", s.GetTasks())
-	}
-
-	// Removing a nonexistent task must not panic.
-	s.RemoveTask("does-not-exist")
-}
-
-// TestEnableDisableTask covers toggling a task's enabled state, including
-// the no-op case for an unknown task name.
-func TestEnableDisableTask(t *testing.T) {
-	s := New()
-	s.AddTask("t1", time.Minute, func() error { return nil })
-
-	s.DisableTask("t1")
-	tasks := s.GetTasks()
-	if tasks[0].Enabled {
-		t.Error("DisableTask() should set Enabled = false")
-	}
-
-	s.EnableTask("t1")
-	tasks = s.GetTasks()
-	if !tasks[0].Enabled {
-		t.Error("EnableTask() should set Enabled = true")
-	}
-
-	// Unknown task names must not panic.
-	s.EnableTask("unknown")
-	s.DisableTask("unknown")
-}
-
-// TestRunNow covers the success path, error-propagation path, and the
-// not-found-returns-nil path, and verifies LastRun/NextRun are updated.
-func TestRunNow(t *testing.T) {
-	t.Run("success updates LastRun and NextRun", func(t *testing.T) {
-		s := New()
-		var ran int32
-		s.AddTask("ok", 5*time.Minute, func() error {
-			atomic.AddInt32(&ran, 1)
-			return nil
-		})
-
-		if err := s.RunNow("ok"); err != nil {
-			t.Fatalf("RunNow() unexpected error: %v", err)
-		}
-		if atomic.LoadInt32(&ran) != 1 {
-			t.Errorf("task function ran %d times, want 1", ran)
-		}
-		tasks := s.GetTasks()
-		if tasks[0].LastRun.IsZero() {
-			t.Error("LastRun should be set after RunNow")
-		}
-		if !tasks[0].NextRun.After(tasks[0].LastRun) {
-			t.Error("NextRun should be after LastRun")
-		}
-	})
-
-	t.Run("error propagates", func(t *testing.T) {
-		s := New()
-		wantErr := errors.New("boom")
-		s.AddTask("fails", time.Minute, func() error { return wantErr })
-
-		if err := s.RunNow("fails"); !errors.Is(err, wantErr) {
-			t.Errorf("RunNow() = %v, want %v", err, wantErr)
-		}
-	})
-
-	t.Run("unknown task returns nil", func(t *testing.T) {
-		s := New()
-		if err := s.RunNow("nonexistent"); err != nil {
-			t.Errorf("RunNow(nonexistent) = %v, want nil", err)
-		}
-	})
-}
-
-// TestRunDueTasks verifies only enabled, past-due tasks are run, and that
-// LastRun/NextRun are updated afterward. runDueTasks dispatches task
-// execution in goroutines, so we synchronize with a WaitGroup rather than
-// sleeping.
-func TestRunDueTasks(t *testing.T) {
-	s := New()
-
-	var wg sync.WaitGroup
-	wg.Add(1)
-	var dueRan int32
-	s.AddTask("due", time.Hour, func() error {
-		atomic.AddInt32(&dueRan, 1)
-		wg.Done()
-		return nil
-	})
-
-	var notDueRan int32
-	s.AddTask("not-due", time.Hour, func() error {
-		atomic.AddInt32(&notDueRan, 1)
-		return nil
-	})
-
-	var disabledRan int32
-	s.AddTask("disabled", time.Hour, func() error {
-		atomic.AddInt32(&disabledRan, 1)
-		return nil
-	})
-	s.DisableTask("disabled")
-
-	// Backdate the "due" and "disabled" tasks' NextRun so they qualify as
-	// due; "not-due" keeps its future NextRun from AddTask.
-	s.mu.Lock()
-	s.tasks["due"].NextRun = time.Now().Add(-time.Minute)
-	s.tasks["disabled"].NextRun = time.Now().Add(-time.Minute)
-	s.mu.Unlock()
-
-	s.runDueTasks()
-
-	done := make(chan struct{})
-	go func() {
-		wg.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for due task to run")
-	}
-
-	if atomic.LoadInt32(&dueRan) != 1 {
-		t.Errorf("due task ran %d times, want 1", dueRan)
-	}
-	if atomic.LoadInt32(&notDueRan) != 0 {
-		t.Errorf("not-due task ran %d times, want 0", notDueRan)
-	}
-	if atomic.LoadInt32(&disabledRan) != 0 {
-		t.Errorf("disabled task ran %d times, want 0", disabledRan)
-	}
-}
-
-// TestStartStop covers Start/Stop lifecycle including the double-Start and
-// double-Stop no-op branches. It does not wait on the real 30s ticker.
-func TestStartStop(t *testing.T) {
-	s := New()
-	s.AddTask("noop", time.Hour, func() error { return nil })
-
-	s.Start()
-	s.mu.RLock()
-	running := s.running
-	s.mu.RUnlock()
-	if !running {
-		t.Error("running should be true after Start()")
-	}
-
-	// Calling Start() again while already running must be a no-op and must
-	// not panic (would double-close s.stop otherwise).
-	s.Start()
-
-	s.Stop()
-	s.mu.RLock()
-	running = s.running
-	s.mu.RUnlock()
-	if running {
-		t.Error("running should be false after Stop()")
-	}
-
-	// Calling Stop() again while already stopped must be a no-op and must
-	// not panic (would double-close a closed channel otherwise).
-	s.Stop()
-
-	// Starting again after a Stop must work (fresh stop channel).
-	s.Start()
-	s.mu.RLock()
-	running = s.running
-	s.mu.RUnlock()
-	if !running {
-		t.Error("running should be true after restarting")
-	}
-	s.Stop()
-}
-
-// TestParseInterval covers every named alias, a raw duration string, and
-// the invalid-string fallback to 24h.
-func TestParseInterval(t *testing.T) {
 	tests := []struct {
-		name  string
-		input string
-		want  time.Duration
+		name     string
+		schedule string
+		after    time.Time
+		want     time.Time
 	}{
-		{name: "minutely", input: "minutely", want: time.Minute},
-		{name: "hourly", input: "hourly", want: time.Hour},
-		{name: "daily", input: "daily", want: 24 * time.Hour},
-		{name: "weekly", input: "weekly", want: 7 * 24 * time.Hour},
-		{name: "monthly", input: "monthly", want: 30 * 24 * time.Hour},
-		{name: "valid duration string", input: "15m", want: 15 * time.Minute},
-		{name: "invalid string falls back to daily", input: "not-a-duration", want: 24 * time.Hour},
-		{name: "empty string falls back to daily", input: "", want: 24 * time.Hour},
+		{
+			name: "lists steps names and ranges", schedule: "*/15 9-10 * JAN,MAR MON-FRI",
+			after: time.Date(2026, time.January, 5, 8, 7, 0, 0, location),
+			want:  time.Date(2026, time.January, 5, 9, 0, 0, 0, location),
+		},
+		{
+			name: "day of month and weekday use standard OR semantics", schedule: "0 0 1 * MON",
+			after: time.Date(2026, time.January, 31, 12, 0, 0, 0, location),
+			want:  time.Date(2026, time.February, 1, 0, 0, 0, 0, location),
+		},
+		{
+			name: "hourly macro", schedule: "@hourly",
+			after: time.Date(2026, time.January, 5, 8, 7, 0, 0, location),
+			want:  time.Date(2026, time.January, 5, 9, 0, 0, 0, location),
+		},
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := ParseInterval(tt.input); got != tt.want {
-				t.Errorf("ParseInterval(%q) = %v, want %v", tt.input, got, tt.want)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			spec, err := parseSchedule(test.schedule)
+			if err != nil {
+				t.Fatalf("parseSchedule(%q): %v", test.schedule, err)
+			}
+			if got := nextScheduled(spec, test.after, location); !got.Equal(test.want.UTC()) {
+				t.Fatalf("nextScheduled() = %s, want %s", got, test.want.UTC())
 			}
 		})
+	}
+	interval, err := parseSchedule("@every 10s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	instant := time.Date(2026, time.January, 5, 8, 7, 0, 0, time.UTC)
+	if got := nextScheduled(interval, instant, time.UTC); !got.Equal(instant.Add(10 * time.Second)) {
+		t.Fatalf("interval next run = %s", got)
+	}
+	for _, invalid := range []string{"", "* * * *", "61 * * * *", "0 25 * * *", "0 0 1 13 *", "0 0 * * 8", "@every 5s", "@every forever"} {
+		if _, err := parseSchedule(invalid); err == nil {
+			t.Errorf("parseSchedule(%q) unexpectedly succeeded", invalid)
+		}
+	}
+}
+
+func TestBuiltinSchedulerTasksConfiguration(t *testing.T) {
+	ids := []string{
+		"ssl_renewal", "geoip_update", "blocklist_update", "security_cleanup", "keyserver_retry", "cve_update",
+		"update_check", "token_cleanup", "log_rotation", "backup_daily", "backup_hourly", "disk_check",
+		"database_check", "healthcheck_self", "tor_health", "i2p_health", "metrics_refresh",
+	}
+	handlers := make(map[string]func(context.Context) error, len(ids))
+	for _, id := range ids {
+		handlers[id] = func(context.Context) error { return nil }
+	}
+	config := map[string]any{"tasks": map[string]any{
+		"ssl_renewal":    map[string]any{"enabled": false},
+		"database_check": map[string]any{"enabled": false, "schedule": "@every 2m", "retry_on_fail": true, "retry_delay": "1m", "timeout": "45m"},
+		"backup_hourly":  map[string]any{"enabled": true},
+		"i2p_health":     map[string]any{"enabled": false},
+	}}
+	tasks := BuiltinSchedulerTasks(config, handlers)
+	if len(tasks) != len(ids) {
+		t.Fatalf("registered task count = %d, want %d", len(tasks), len(ids))
+	}
+	byID := make(map[string]ScheduledTask, len(tasks))
+	for _, task := range tasks {
+		byID[task.ID] = task
+	}
+	for _, id := range []string{"ssl_renewal", "security_cleanup", "keyserver_retry", "token_cleanup", "log_rotation", "healthcheck_self", "tor_health", "i2p_health"} {
+		if !byID[id].Enabled {
+			t.Errorf("critical task %q was disabled by configuration", id)
+		}
+	}
+	if byID["backup_hourly"].Enabled != true {
+		t.Fatal("explicitly enabled hourly backup stayed disabled")
+	}
+	if byID["database_check"].Enabled || byID["database_check"].Schedule != "@every 2m" || !byID["database_check"].RetryOnFail || byID["database_check"].RetryDelay != time.Minute || byID["database_check"].Timeout != 45*time.Minute {
+		t.Fatalf("database_check override = %+v", byID["database_check"])
+	}
+	if byID["backup_hourly"].Schedule != "@hourly" {
+		t.Fatalf("default hourly schedule = %q", byID["backup_hourly"].Schedule)
+	}
+	partial := BuiltinSchedulerTasks(nil, map[string]func(context.Context) error{
+		"database_check": handlers["database_check"],
+	})
+	if len(partial) != 1 || partial[0].ID != "database_check" {
+		t.Fatalf("tasks with unavailable handlers = %+v", partial)
+	}
+}
+
+func TestSchedulerPersistsAndRunsMissedTasks(t *testing.T) {
+	store := openSchedulerTestStore(t)
+	ctx := context.Background()
+	completed := make(chan struct{}, 1)
+	task := ScheduledTask{ID: "catchup", Name: "catch-up test", Schedule: "@every 1h", Enabled: true, Run: func(context.Context) error { completed <- struct{}{}; return nil }}
+	if err := store.UpsertSchedulerTask(ctx, database.SchedulerTask{ID: task.ID, Name: task.Name, Enabled: true, Schedule: task.Schedule}); err != nil {
+		t.Fatal(err)
+	}
+	missed := time.Now().Add(-5 * time.Minute).UTC()
+	if err := store.SetSchedulerNextRun(ctx, task.ID, missed); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	scheduler, err := NewScheduler(ctx, store, "America/New_York", []ScheduledTask{task}, time.Hour, log.New(&logs, "", 0))
+	if err != nil {
+		t.Fatalf("NewScheduler(): %v", err)
+	}
+	scheduler.Start()
+	select {
+	case <-completed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("missed task did not run during startup recovery")
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := scheduler.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("Shutdown(): %v", err)
+	}
+	history, err := store.SchedulerHistory(ctx, task.ID, 10)
+	if err != nil || len(history) != 1 || history[0].Status != "success" {
+		t.Fatalf("catch-up history = %+v, %v", history, err)
+	}
+	if !strings.Contains(logs.String(), "INFO scheduler started tasks=[catchup]") {
+		t.Fatalf("scheduler startup log = %q", logs.String())
+	}
+}
+
+func TestSchedulerPanicRecoveryAndRetryPersistence(t *testing.T) {
+	store := openSchedulerTestStore(t)
+	var calls atomic.Int32
+	task := ScheduledTask{
+		ID: "retry", Name: "retry test", Schedule: "@every 1h", Enabled: true, RetryOnFail: true, RetryDelay: time.Millisecond,
+		Run: func(context.Context) error {
+			if calls.Add(1) < 4 {
+				return errors.New("temporary failure")
+			}
+			return nil
+		},
+	}
+	panicTask := ScheduledTask{ID: "panic", Name: "panic test", Schedule: "@every 1h", Enabled: true, Run: func(context.Context) error { panic("task failure") }}
+	var logs bytes.Buffer
+	scheduler, err := NewScheduler(context.Background(), store, "UTC", []ScheduledTask{task, panicTask}, time.Hour, log.New(&logs, "", 0))
+	if err != nil {
+		t.Fatalf("NewScheduler(): %v", err)
+	}
+	if err := scheduler.invoke(scheduler.taskCtx, task); err != nil {
+		t.Fatalf("retry invocation: %v", err)
+	}
+	if calls.Load() != 4 {
+		t.Fatalf("task attempts = %d, want initial attempt plus three retries", calls.Load())
+	}
+	history, err := store.SchedulerHistory(context.Background(), task.ID, 10)
+	if err != nil || len(history) != 1 || history[0].Status != "success" {
+		t.Fatalf("retry history = %+v, %v", history, err)
+	}
+	if err := scheduler.invoke(scheduler.taskCtx, panicTask); err == nil || err.Error() != "task panic: task failure" {
+		t.Fatalf("panic invocation error = %v", err)
+	}
+	history, err = store.SchedulerHistory(context.Background(), panicTask.ID, 10)
+	if err != nil || len(history) != 1 || history[0].Status != "failed" || history[0].Error == nil || *history[0].Error != "task panic: task failure" {
+		t.Fatalf("panic history = %+v, %v", history, err)
+	}
+	if err := scheduler.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown(): %v", err)
+	}
+}
+
+func TestSchedulerShutdownMarksCanceledRunInterrupted(t *testing.T) {
+	store := openSchedulerTestStore(t)
+	started := make(chan struct{})
+	task := ScheduledTask{ID: "shutdown", Name: "shutdown test", Schedule: "@every 1h", Enabled: true, Run: func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	scheduler, err := NewScheduler(context.Background(), store, "UTC", []ScheduledTask{task}, time.Hour, log.New(&bytes.Buffer{}, "", 0))
+	if err != nil {
+		t.Fatalf("NewScheduler(): %v", err)
+	}
+	finished := make(chan struct{})
+	go func() {
+		_ = scheduler.invoke(scheduler.taskCtx, task)
+		close(finished)
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("task did not start")
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if err := scheduler.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("Shutdown(): %v", err)
+	}
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("task did not stop after shutdown cancellation")
+	}
+	history, err := store.SchedulerHistory(context.Background(), task.ID, 10)
+	if err != nil || len(history) != 1 || history[0].Status != "interrupted" || history[0].Error != nil {
+		t.Fatalf("shutdown history = %+v, %v", history, err)
 	}
 }

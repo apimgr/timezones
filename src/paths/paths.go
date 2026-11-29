@@ -24,21 +24,34 @@ func GetConfigDir(appName string) string {
 
 	switch runtime.GOOS {
 	case "windows":
-		// Windows: %APPDATA%\OrgName\AppName
+		if isElevated() {
+			baseDir = os.Getenv("PROGRAMDATA")
+			if baseDir == "" {
+				baseDir = filepath.Join(os.Getenv("SystemDrive"), "ProgramData")
+			}
+			return filepath.Join(baseDir, OrgName, appName)
+		}
 		baseDir = os.Getenv("APPDATA")
 		if baseDir == "" {
 			baseDir = filepath.Join(os.Getenv("USERPROFILE"), "AppData", "Roaming")
 		}
-		return filepath.Join(baseDir, capitalize(OrgName), capitalize(appName))
+		return filepath.Join(baseDir, OrgName, appName)
 
 	case "darwin":
-		// macOS: ~/Library/Application Support/OrgName/AppName
+		if isElevated() {
+			return filepath.Join("/Library", "Application Support", OrgName, appName)
+		}
 		homeDir, _ := os.UserHomeDir()
-		return filepath.Join(homeDir, "Library", "Application Support", capitalize(OrgName), capitalize(appName))
+		return filepath.Join(homeDir, "Library", "Application Support", OrgName, appName)
 
 	default:
+		if runtime.GOOS == "freebsd" || runtime.GOOS == "openbsd" || runtime.GOOS == "netbsd" {
+			if isElevated() {
+				return filepath.Join("/usr/local/etc", OrgName, appName)
+			}
+		}
 		// Linux/Unix: Check if running as root
-		if os.Geteuid() == 0 {
+		if isElevated() {
 			// Root user: /etc/orgname/appname
 			return filepath.Join("/etc", OrgName, appName)
 		}
@@ -62,21 +75,34 @@ func GetDataDir(appName string) string {
 
 	switch runtime.GOOS {
 	case "windows":
-		// Windows: %LOCALAPPDATA%\OrgName\AppName
+		if isElevated() {
+			baseDir = os.Getenv("PROGRAMDATA")
+			if baseDir == "" {
+				baseDir = filepath.Join(os.Getenv("SystemDrive"), "ProgramData")
+			}
+			return filepath.Join(baseDir, OrgName, appName, "data")
+		}
 		baseDir = os.Getenv("LOCALAPPDATA")
 		if baseDir == "" {
 			baseDir = filepath.Join(os.Getenv("USERPROFILE"), "AppData", "Local")
 		}
-		return filepath.Join(baseDir, capitalize(OrgName), capitalize(appName))
+		return filepath.Join(baseDir, OrgName, appName)
 
 	case "darwin":
-		// macOS: ~/Library/Application Support/OrgName/AppName
+		if isElevated() {
+			return filepath.Join("/Library", "Application Support", OrgName, appName, "data")
+		}
 		homeDir, _ := os.UserHomeDir()
-		return filepath.Join(homeDir, "Library", "Application Support", capitalize(OrgName), capitalize(appName))
+		return filepath.Join(homeDir, "Library", "Application Support", OrgName, appName)
 
 	default:
+		if runtime.GOOS == "freebsd" || runtime.GOOS == "openbsd" || runtime.GOOS == "netbsd" {
+			if isElevated() {
+				return filepath.Join("/var/db", OrgName, appName)
+			}
+		}
 		// Linux/Unix: Check if running as root
-		if os.Geteuid() == 0 {
+		if isElevated() {
 			// Root user: /var/lib/orgname/appname
 			return filepath.Join("/var/lib", OrgName, appName)
 		}
@@ -92,23 +118,39 @@ func GetDataDir(appName string) string {
 // GetLogsDir returns the OS-specific logs directory
 func GetLogsDir(appName string) string {
 	// Check environment variable first
-	if logsDir := os.Getenv("LOGS_DIR"); logsDir != "" {
+	if logsDir := os.Getenv("LOG_DIR"); logsDir != "" {
 		return logsDir
 	}
 
 	switch runtime.GOOS {
 	case "windows":
-		// Windows: %LOCALAPPDATA%\OrgName\AppName\logs
-		return filepath.Join(GetDataDir(appName), "logs")
+		base := os.Getenv("LOCALAPPDATA")
+		if isElevated() {
+			base = os.Getenv("PROGRAMDATA")
+		}
+		if base == "" {
+			base = filepath.Join(os.Getenv("USERPROFILE"), "AppData", "Local")
+		}
+		return filepath.Join(base, OrgName, appName, "logs")
 
 	case "darwin":
 		// macOS: ~/Library/Logs/OrgName/AppName
 		homeDir, _ := os.UserHomeDir()
-		return filepath.Join(homeDir, "Library", "Logs", capitalize(OrgName), capitalize(appName))
+		if isElevated() {
+			return filepath.Join("/Library", "Logs", OrgName, appName)
+		}
+		return filepath.Join(homeDir, "Library", "Logs", OrgName, appName)
 
 	default:
+		if runtime.GOOS == "freebsd" || runtime.GOOS == "openbsd" || runtime.GOOS == "netbsd" {
+			if isElevated() {
+				return filepath.Join("/var/log", OrgName, appName)
+			}
+			homeDir, _ := os.UserHomeDir()
+			return filepath.Join(homeDir, ".local", "log", OrgName, appName)
+		}
 		// Linux/Unix: Check if running as root
-		if os.Geteuid() == 0 {
+		if isElevated() {
 			// Root user: /var/log/orgname/appname
 			return filepath.Join("/var/log", OrgName, appName)
 		}
@@ -120,12 +162,4 @@ func GetLogsDir(appName string) string {
 // EnsureDir creates a directory if it doesn't exist
 func EnsureDir(path string) error {
 	return os.MkdirAll(path, 0755)
-}
-
-// capitalize returns the string with first letter capitalized
-func capitalize(s string) string {
-	if len(s) == 0 {
-		return s
-	}
-	return string(s[0]-32) + s[1:]
 }
