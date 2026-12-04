@@ -29,6 +29,22 @@ The precedence from lowest to highest is: built-in defaults, `server.yml`,
 command-line flags. An unset or invalid value in a higher layer leaves the
 lower layer's value active. The server never creates files in `server.d/`.
 
+For example, if `server.yml` sets `server.mode: production`,
+`server.d/20-mode.yml` sets `server.mode: debug`, and `server.d/90-mode.yml`
+sets it to `null`, the effective value is `debug`: null does not replace a
+lower layer. Empty strings, lists, and mappings also behave as missing unless
+the setting's reference below defines a meaning for an empty value. A wrong
+type, out-of-range value, or failed validation is ignored with one warning
+naming the file, line, and key, then the next lower layer is used. Invalid
+values in files shadowed by an environment variable or command-line flag are
+not validated until that override is removed.
+
+The server writes generated changes to the file supplying the effective key;
+when only a built-in default supplies it, the value goes in `server.yml`.
+Credentials always go in `secrets.yml`. A write changes only that key and
+preserves the file's other content and comments. If the supplying file is
+read-only, the operation reports an error instead of writing to another file.
+
 ## Server default inventory
 
 ### Node and logging
