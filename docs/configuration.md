@@ -93,6 +93,9 @@ read-only, the operation reports an error instead of writing to another file.
 | `server.database.driver` | `sqlite` |
 | `server.database.url` | `""` |
 | `server.database.token` | `""` |
+| `server.database.cache.path` | `{data_dir}/db/cache.db` for a remote libSQL primary |
+| `server.database.cache.sync_interval` | `30s` |
+| `server.database.cache.max_age` | `1h` |
 | `server.cache.type` | `memory` |
 | `server.cache.url` | `""` |
 | `server.cache.host` / `port` / `username` / `password` / `db` | `localhost` / `6379` / `""` / `""` / `0` |
