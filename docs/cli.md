@@ -93,6 +93,14 @@ inside an application container and disabled elsewhere; use `--i2p` or
 `--i2p=false` to override that default. `I2P_ENABLED=true|false` seeds `server.i2p.enabled` on first run; the
 configuration setting controls later starts. The server's help output lists these options.
 
+Use `--show-config` to print the effective merged server configuration with a
+source label for each setting. Secret values are masked. `--config DIR` still
+selects the server configuration directory.
+
+```sh
+timezones --config /etc/timezones --show-config
+```
+
 ## Server maintenance
 
 The server binary also provides operator maintenance commands. Backups use the
