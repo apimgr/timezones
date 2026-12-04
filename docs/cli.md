@@ -95,7 +95,8 @@ configuration setting controls later starts. The server's help output lists thes
 
 Use `--show-config` to print the effective merged server configuration with a
 source label for each setting. Secret values are masked. `--config DIR` still
-selects the server configuration directory.
+selects the server configuration directory; bare `--config` prints the same
+diagnostic output.
 
 ```sh
 timezones --config /etc/timezones --show-config

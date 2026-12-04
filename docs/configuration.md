@@ -96,6 +96,12 @@ read-only, the operation reports an error instead of writing to another file.
 | `server.database.cache.path` | `{data_dir}/db/cache.db` for a remote libSQL primary |
 | `server.database.cache.sync_interval` | `30s` |
 | `server.database.cache.max_age` | `1h` |
+
+A remote `libsql` or `turso` primary always uses this local SQLite mirror. It
+serves reads and writes during a remote outage, then replays journaled writes
+and completes a full resynchronization before returning to the remote primary.
+The mirror file is private (`0600`) in a private directory (`0700`); its
+application secrets are encrypted with `server.security.encryption_key`.
 | `server.cache.type` | `memory` |
 | `server.cache.url` | `""` |
 | `server.cache.host` / `port` / `username` / `password` / `db` | `localhost` / `6379` / `""` / `""` / `0` |
