@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/apimgr/timezones/src/common/theme"
+	"github.com/apimgr/timezones/src/config"
 	"github.com/apimgr/timezones/src/timezones"
 	"golang.org/x/term"
 )
@@ -182,13 +183,25 @@ func outputWithPager(output []byte, mode string) error {
 	return nil
 }
 
-func colorEnabled(value string) bool {
-	switch value {
-	case "yes", "always":
-		return true
-	case "no", "never":
+func colorEnabled(value string, explicitCLI ...bool) bool {
+	explicit := len(explicitCLI) > 0 && explicitCLI[0]
+	return colorEnabledFor(value, explicit, term.IsTerminal(int(os.Stdout.Fd())), os.Getenv("NO_COLOR") != "", os.Getenv("TERM"))
+}
+
+func colorEnabledFor(value string, explicitCLI, stdoutIsTTY, noColor bool, terminal string) bool {
+	if !stdoutIsTTY || noColor {
 		return false
-	default:
-		return os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb" && term.IsTerminal(int(os.Stdout.Fd()))
 	}
+	if explicitCLI {
+		parsed, err := config.ParseBool(value, false)
+		return err == nil && parsed
+	}
+	if terminal == "dumb" {
+		return false
+	}
+	if value == "" || strings.EqualFold(value, "auto") {
+		return true
+	}
+	parsed, err := config.ParseBool(value, false)
+	return err == nil && parsed
 }

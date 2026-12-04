@@ -821,7 +821,7 @@ func TestSecretConnectionURLDetection(t *testing.T) {
 
 func TestInitOnlyEnvironmentSeedsFirstRunOnly(t *testing.T) {
 	resetGlobalState(t)
-	for _, name := range []string{"MODE", "SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM_NAME", "SMTP_FROM_EMAIL", "SMTP_TLS", "SMTP_PORT", "DATABASE_URL", "CACHE_URL", "I2P_ENABLED"} {
+	for _, name := range []string{"MODE", "SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM_NAME", "SMTP_FROM_EMAIL", "SMTP_TLS", "SMTP_PORT", "DATABASE_URL", "DB_TYPE", "DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DATABASE_DRIVER", "CACHE_URL", "CACHE_TYPE", "CACHE_HOST", "CACHE_PORT", "CACHE_DB", "CACHE_USER", "CACHE_PASSWORD", "I2P_ENABLED"} {
 		t.Setenv(name, "")
 	}
 	t.Setenv("PORT", "12345")
@@ -856,6 +856,106 @@ func TestInitOnlyEnvironmentSeedsFirstRunOnly(t *testing.T) {
 	}
 	if cfg.Server.Port != "" || cfg.Server.Address != "[::]" || nestedString(cfg.Values, "server.branding.title") != "Zone Desk" {
 		t.Fatalf("init-only values changed after reload: port=%q address=%q title=%q", cfg.Server.Port, cfg.Server.Address, nestedString(cfg.Values, "server.branding.title"))
+	}
+}
+
+func TestSeparateCacheEnvironmentSeedsFirstRunOnly(t *testing.T) {
+	resetGlobalState(t)
+	t.Setenv("CACHE_URL", "")
+	t.Setenv("CACHE_TYPE", "")
+	t.Setenv("CACHE_HOST", "unix:///run/valkey/valkey.sock")
+	t.Setenv("CACHE_PORT", "")
+	t.Setenv("CACHE_DB", "2")
+	t.Setenv("CACHE_USER", "cache-user")
+	t.Setenv("CACHE_PASSWORD", "cache-password")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.yml")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() with CACHE_* variables: %v", err)
+	}
+	if got := nestedString(cfg.Values, "server.cache.type"); got != "valkey" {
+		t.Fatalf("cache type = %q", got)
+	}
+	if got := nestedString(cfg.Values, "server.cache.url"); got != "unix:///run/valkey/valkey.sock" {
+		t.Fatalf("cache URL = %q", got)
+	}
+	if got := mustValueAt(cfg.Values, "server.cache.db"); got != 2 {
+		t.Fatalf("cache database index = %#v", got)
+	}
+	secretData, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
+	if err != nil {
+		t.Fatalf("read seeded secrets: %v", err)
+	}
+	if !strings.Contains(string(secretData), "password: cache-password") {
+		t.Fatalf("cache password was not saved to secrets.yml: %s", secretData)
+	}
+	t.Setenv("CACHE_PASSWORD", "changed-password")
+	cfg, err = Reload()
+	if err != nil {
+		t.Fatalf("Reload() after changing CACHE_PASSWORD: %v", err)
+	}
+	if got := nestedString(cfg.Values, "server.cache.password"); got != "cache-password" {
+		t.Fatalf("init-only CACHE_PASSWORD changed saved value: %q", got)
+	}
+}
+
+func TestSeparateDatabaseEnvironmentSeedsFirstRunOnly(t *testing.T) {
+	resetGlobalState(t)
+	for _, name := range []string{"DATABASE_URL", "DATABASE_DRIVER"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("DB_TYPE", "libsql")
+	t.Setenv("DB_HOST", "db.example.test")
+	t.Setenv("DB_PASSWORD", "database-token")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.yml")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() with DB_* variables: %v", err)
+	}
+	if got := nestedString(cfg.Values, "server.database.url"); got != "libsql://db.example.test" {
+		t.Fatalf("database URL = %q", got)
+	}
+	if got := nestedString(cfg.Values, "server.database.token"); got != "database-token" {
+		t.Fatalf("database token = %q", got)
+	}
+	secretData, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
+	if err != nil {
+		t.Fatalf("read seeded secrets: %v", err)
+	}
+	if !strings.Contains(string(secretData), "token: database-token") {
+		t.Fatalf("database token was not saved to secrets.yml: %s", secretData)
+	}
+	t.Setenv("DB_HOST", "changed.example.test")
+	cfg, err = Reload()
+	if err != nil {
+		t.Fatalf("Reload() after changing DB_HOST: %v", err)
+	}
+	if got := nestedString(cfg.Values, "server.database.url"); got != "libsql://db.example.test" {
+		t.Fatalf("init-only DB_HOST changed saved connection: %q", got)
+	}
+}
+
+func TestDatabaseHostWithoutTypeDoesNotFallBackToSQLite(t *testing.T) {
+	resetGlobalState(t)
+	for _, name := range []string{"DATABASE_URL", "DB_TYPE", "DATABASE_DRIVER", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("DB_HOST", "database.example.test")
+	dir := t.TempDir()
+	cfg, err := Load(filepath.Join(dir, "server.yml"))
+	if err != nil {
+		t.Fatalf("Load() with incomplete DB_* settings: %v", err)
+	}
+	if got := nestedString(cfg.Values, "server.database.init_error"); !strings.Contains(got, "DB_TYPE") {
+		t.Fatalf("missing DB_TYPE configuration error = %q", got)
+	}
+	if got := nestedString(cfg.Values, "server.database.driver"); got != "sqlite" {
+		t.Fatalf("missing DB_TYPE changed configured driver: %q", got)
+	}
+	if got := nestedString(cfg.Values, "server.database.url"); got != "" {
+		t.Fatalf("invalid DB_HOST was saved as a database URL: %q", got)
 	}
 }
 

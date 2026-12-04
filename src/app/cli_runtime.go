@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,28 +53,54 @@ func configureCLIOutput(runtimeConfig Config) error {
 }
 
 func configureOutputColor(cliColor, configColor string) error {
+	return configureOutputColorFor(cliColor, configColor, terminalIsTTY())
+}
+
+func configureOutputColorFor(cliColor, configColor string, stdoutIsTTY bool) error {
 	color := strings.ToLower(strings.TrimSpace(cliColor))
-	explicitCLIYes := color == "yes"
 	if color == "" {
 		color = "auto"
 	}
-	if color == "auto" {
-		if envColor := strings.ToLower(strings.TrimSpace(os.Getenv("TIMEZONES_OUTPUT_COLOR"))); envColor == "yes" || envColor == "no" {
-			color = envColor
-		} else if configured := strings.ToLower(strings.TrimSpace(configColor)); configured == "yes" || configured == "no" {
-			color = configured
+	explicitCLI := color != "auto"
+	var cliEnabled bool
+	if explicitCLI {
+		var err error
+		cliEnabled, err = config.ParseBool(color, false)
+		if err != nil {
+			return fmt.Errorf("invalid --color value %q (valid values: auto, on, off, or a boolean value)", cliColor)
 		}
 	}
-	switch color {
-	case "auto":
-		outputColor = terminalSupportsColor()
-	case "yes":
-		outputColor = explicitCLIYes || os.Getenv("TERM") != "dumb"
-	case "no":
+	if !stdoutIsTTY || os.Getenv("NO_COLOR") != "" {
 		outputColor = false
-	default:
-		return fmt.Errorf("invalid --color value %q (valid values: auto, yes, no)", cliColor)
+		return nil
 	}
+	if explicitCLI {
+		outputColor = cliEnabled
+		return nil
+	}
+	if os.Getenv("TERM") == "dumb" {
+		outputColor = false
+		return nil
+	}
+	if envColor := strings.TrimSpace(os.Getenv("TIMEZONES_OUTPUT_COLOR")); envColor != "" {
+		if strings.EqualFold(envColor, "auto") {
+			outputColor = true
+			return nil
+		}
+		if value, err := config.ParseBool(envColor, false); err == nil {
+			outputColor = value
+			return nil
+		}
+		slog.Warn("invalid color environment override; using the next layer", "key", "TIMEZONES_OUTPUT_COLOR")
+	}
+	if configured := strings.TrimSpace(configColor); configured != "" && !strings.EqualFold(configured, "auto") {
+		if value, err := config.ParseBool(configured, false); err == nil {
+			outputColor = value
+			return nil
+		}
+		slog.Warn("invalid color setting, using automatic detection", "key", "output.color")
+	}
+	outputColor = true
 	return nil
 }
 
@@ -87,10 +114,7 @@ func serverCLIFormat(key string, values map[string]string) string {
 
 var outputColor bool
 
-func terminalSupportsColor() bool {
-	if os.Getenv("TERM") == "dumb" || os.Getenv("NO_COLOR") != "" {
-		return false
-	}
+func terminalIsTTY() bool {
 	info, err := os.Stdout.Stat()
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }

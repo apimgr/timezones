@@ -13,17 +13,19 @@ import (
 
 	"github.com/apimgr/timezones/src/common/display"
 	"github.com/apimgr/timezones/src/common/i18n"
+	"github.com/apimgr/timezones/src/config"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"golang.org/x/term"
 )
 
 var (
-	Version      = "devel"
-	CommitID     = "N/A"
-	BuildDate    = "N/A"
-	BuildEpoch   = "0"
-	OfficialSite = ""
+	Version          = "devel"
+	CommitID         = "N/A"
+	BuildDate        = "N/A"
+	BuildEpoch       = "0"
+	OfficialSite     = ""
+	cliColorExplicit bool
 )
 
 func init() {
@@ -140,20 +142,19 @@ func newRootCommand() *cobra.Command {
 				cfg.Set("debug", true)
 			}
 			if colorFlag != "auto" {
-				if colorFlag != "yes" && colorFlag != "no" {
+				colorValue, colorErr := config.ParseBool(colorFlag, false)
+				if colorErr != nil {
 					return &commandError{2, cliText(lang, "color_usage")}
 				}
-				cfg.Set("output.color", colorFlag)
+				cfg.Set("output.color", colorValue)
 			}
+			cliColorExplicit = colorFlag != "auto"
 			server := serverFlag
 			if server == "" {
 				server = os.Getenv("TIMEZONES_SERVER_PRIMARY")
 			}
 			if server == "" {
 				server = cfg.GetString("server.primary")
-			}
-			if server == "" {
-				server = OfficialSite
 			}
 			if server != "" && !validServerURL(server) {
 				return &commandError{78, cliText(lang, "invalid_server")}
@@ -503,7 +504,7 @@ func runRequest(ctx context.Context, client *apiClient, path string, query url.V
 	if format == "" {
 		format = "table"
 	}
-	if err := printDataWithPager(data, format, colorEnabled(cfg.GetString("output.color")), lang, cfg.GetString("tui.theme"), cfg.GetString("output.pager")); err != nil {
+	if err := printDataWithPager(data, format, colorEnabled(cfg.GetString("output.color"), cliColorExplicit), lang, cfg.GetString("tui.theme"), cfg.GetString("output.pager")); err != nil {
 		return &commandError{1, err.Error()}
 	}
 	_ = lang

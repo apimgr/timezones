@@ -56,17 +56,17 @@ func TestPrintFallbacksAndColorChoices(t *testing.T) {
 			t.Fatalf("plain output for %s = %q, %v", value.raw, got, err)
 		}
 	}
-	if colorEnabled("yes") == false || colorEnabled("always") == false || colorEnabled("no") || colorEnabled("never") {
+	if !colorEnabledFor("yes", true, true, false, "xterm") || !colorEnabledFor("on", true, true, false, "dumb") || colorEnabledFor("on", true, true, true, "xterm") || colorEnabledFor("on", true, false, false, "xterm") || colorEnabledFor("no", true, true, false, "xterm") {
 		t.Fatal("explicit color choices are incorrect")
 	}
-	t.Setenv("NO_COLOR", "1")
-	if colorEnabled("auto") {
+	if colorEnabledFor("auto", false, true, true, "xterm") {
 		t.Fatal("auto color ignored NO_COLOR")
 	}
-	t.Setenv("NO_COLOR", "")
-	t.Setenv("TERM", "dumb")
-	if colorEnabled("auto") {
+	if colorEnabledFor("auto", false, true, false, "dumb") {
 		t.Fatal("auto color enabled for dumb terminal")
+	}
+	if !colorEnabledFor("true", false, true, false, "xterm") || colorEnabledFor("false", false, true, false, "xterm") {
+		t.Fatal("truthy and falsey color settings were not parsed")
 	}
 }
 

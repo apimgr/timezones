@@ -128,7 +128,7 @@ func runTokenRequest(ctx context.Context, client *apiClient, method, path string
 		}
 		client.token = ""
 	}
-	if err := printDataWithPager(data, cfg.GetString("output.format"), colorEnabled(cfg.GetString("output.color")), lang, cfg.GetString("tui.theme"), cfg.GetString("output.pager")); err != nil {
+	if err := printDataWithPager(data, cfg.GetString("output.format"), colorEnabled(cfg.GetString("output.color"), cliColorExplicit), lang, cfg.GetString("tui.theme"), cfg.GetString("output.pager")); err != nil {
 		return &commandError{1, err.Error()}
 	}
 	return nil

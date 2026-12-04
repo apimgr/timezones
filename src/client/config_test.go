@@ -111,4 +111,25 @@ func TestValidateCLIOutputSettings(t *testing.T) {
 	if err := validateCLIOutputSettings(cfg); err == nil {
 		t.Fatal("unsupported pager mode was accepted")
 	}
+	cfg.Set("output.pager", "auto")
+	cfg.Set("output.color", "invalid")
+	if err := validateCLIOutputSettings(cfg); err != nil || cfg.GetString("output.color") != "auto" {
+		t.Fatalf("invalid color did not fall back to auto: color=%q err=%v", cfg.GetString("output.color"), err)
+	}
+}
+
+func TestInvalidColorEnvironmentFallsThroughToProfile(t *testing.T) {
+	cfg := viper.New()
+	setCLIDefaults(cfg)
+	cfg.Set("output.color", "on")
+	cfg.SetEnvPrefix("TIMEZONES")
+	cfg.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	cfg.AutomaticEnv()
+	t.Setenv("TIMEZONES_OUTPUT_COLOR", "invalid")
+	if err := validateCLIOutputSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.GetString("output.color"); got != "on" {
+		t.Fatalf("invalid environment override replaced profile color: %q", got)
+	}
 }

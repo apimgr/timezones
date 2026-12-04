@@ -310,18 +310,36 @@ func redisOptions(settings map[string]any, configDir string) (*redis.Options, er
 	var options *redis.Options
 	if connection != "" {
 		parsed, err := url.Parse(connection)
-		if err != nil || parsed.Host == "" {
-			return nil, errors.New("invalid cache connection URL")
-		}
-		switch strings.ToLower(parsed.Scheme) {
-		case "valkey":
-			parsed.Scheme = "redis"
-		case "valkeys":
-			parsed.Scheme = "rediss"
-		}
-		options, err = redis.ParseURL(parsed.String())
 		if err != nil {
 			return nil, errors.New("invalid cache connection URL")
+		}
+		if strings.EqualFold(parsed.Scheme, "unix") {
+			if !filepath.IsAbs(parsed.Path) || parsed.RawQuery != "" || parsed.Fragment != "" {
+				return nil, errors.New("invalid cache connection URL")
+			}
+			options = &redis.Options{
+				Network:      "unix",
+				Addr:         parsed.Path,
+				Username:     stringAt(settings, "username"),
+				Password:     stringAt(settings, "password"),
+				DB:           intAt(settings, "db"),
+				PoolSize:     intAt(settings, "pool_size"),
+				MinIdleConns: intAt(settings, "min_idle"),
+			}
+		} else {
+			if parsed.Host == "" {
+				return nil, errors.New("invalid cache connection URL")
+			}
+			switch strings.ToLower(parsed.Scheme) {
+			case "valkey":
+				parsed.Scheme = "redis"
+			case "valkeys":
+				parsed.Scheme = "rediss"
+			}
+			options, err = redis.ParseURL(parsed.String())
+			if err != nil {
+				return nil, errors.New("invalid cache connection URL")
+			}
 		}
 	} else {
 		host := stringAt(settings, "host")

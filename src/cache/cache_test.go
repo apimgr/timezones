@@ -60,6 +60,19 @@ func TestRedisOptionsNormalizeValkeyAndHonorConnectionSettings(t *testing.T) {
 	}
 }
 
+func TestRedisOptionsSupportsUnixSocketURL(t *testing.T) {
+	options, err := redisOptions(map[string]any{
+		"url": "unix:///run/valkey/valkey.sock", "username": "cache-user",
+		"password": "cache-password", "db": 2,
+	}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if options.Network != "unix" || options.Addr != "/run/valkey/valkey.sock" || options.Username != "cache-user" || options.Password != "cache-password" || options.DB != 2 {
+		t.Fatalf("unix socket options = %#v", options)
+	}
+}
+
 func TestRateLimitKeysHideClientIdentityAndKeepClusterHashTag(t *testing.T) {
 	provider := &Redis{prefix: "timezones:"}
 	key := provider.rateLimitKey("ip:192.0.2.42:read")

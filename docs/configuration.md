@@ -402,7 +402,7 @@ Every-start variables override file values and are never saved:
 
 | Variable | Effect |
 |---|---|
-| `NO_COLOR` / `TERM` | Control terminal color and terminal-control behavior. |
+| `NO_COLOR` / `TERM` | A non-empty `NO_COLOR` disables color and emojis with no override; `TERM=dumb` disables automatic color and emojis, while `--color=on` may restore color on a TTY only when `NO_COLOR` is unset. |
 | `DOMAIN` | FQDN override for hostname resolution. |
 | `PORT` / `LISTEN` | Listener port/address; command-line flags take precedence. |
 | `MODE` / `DEBUG` | Run mode and debug flag. |
@@ -424,6 +424,8 @@ These variables are init-only and seed configuration on the first run only:
 | `DB_PASSWORD` | `server.database.token` in `secrets.yml` for libSQL |
 | `DB_PORT`, `DB_NAME`, `DB_USER` | Separate database fields; ignored with a warning for this project's SQLite and libSQL drivers |
 | `DATABASE_URL` / `CACHE_URL` | `server.database.url` / `server.cache.url`; credential-bearing URLs are stored in `secrets.yml` |
+| `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER` | Separate `server.cache` fields; `CACHE_HOST` without a type selects Valkey, and a `unix://` host is saved as the cache URL |
+| `CACHE_PASSWORD` | `server.cache.password` in `secrets.yml` |
 | `I2P_ENABLED` | `server.i2p.enabled` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_TLS` | Corresponding SMTP settings under `server.notifications.email.smtp` |
 | `SMTP_PASSWORD` | `server.notifications.email.smtp.password` in `secrets.yml` |
@@ -433,6 +435,11 @@ These variables are init-only and seed configuration on the first run only:
 warning naming the ignored variables. `DB_TYPE` and `DB_HOST` can select
 SQLite or remote libSQL on first run; `DB_PASSWORD` seeds the libSQL token in
 `secrets.yml`. These database variables are ignored after first run.
+
+`CACHE_URL` takes precedence over all `CACHE_*` variables and causes one
+warning naming the ignored variables. Otherwise `CACHE_*` seeds the separate
+cache fields on first run; `CACHE_PASSWORD` is stored in `secrets.yml`. These
+cache variables are ignored after first run.
 
 After the first run, these variables are ignored; change the settings in the
 configuration files. Empty variables do not seed a value. An unset `SMTP_HOST`
@@ -461,7 +468,7 @@ Explicitly read variables are:
 | `TIMEZONES_LANG` | Output language |
 | `TIMEZONES_FORMAT` | Output format |
 | `LANG` | Locale fallback when CLI language is `auto` |
-| `NO_COLOR` / `TERM` | Disable automatic terminal color (`NO_COLOR` set or `TERM=dumb`) |
+| `NO_COLOR` / `TERM` | Disable automatic terminal color; `NO_COLOR` also disables emojis and cannot be overridden |
 | `COLORFGBG` | Terminal background-color detection for automatic theme selection |
 | `SHELL` | Shell selection for shell integration output |
 | `SSH_CLIENT` / `SSH_TTY` / `SSH_CONNECTION` / `MOSH` / `SESSIONNAME` / `STY` / `TMUX` | Detect SSH, Mosh, screen, tmux, and Windows Remote Desktop sessions when selecting GUI or terminal mode |

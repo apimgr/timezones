@@ -53,6 +53,8 @@ func TestApplyRuntimeBaseURL(t *testing.T) {
 }
 
 func TestConfigureCLIOutputLanguageAndColor(t *testing.T) {
+	previousLanguageOverride := cliLanguageOverride
+	t.Cleanup(func() { cliLanguageOverride = previousLanguageOverride })
 	t.Setenv("TIMEZONES_LANG", "")
 	t.Setenv("LANG", "fr_FR.UTF-8")
 	t.Setenv("TERM", "xterm-256color")
@@ -66,18 +68,25 @@ func TestConfigureCLIOutputLanguageAndColor(t *testing.T) {
 	if outputColor {
 		t.Fatal("automatic color remained enabled with NO_COLOR")
 	}
-	if err := configureCLIOutput(Config{Language: "fr", Color: "yes"}); err != nil {
+	if err := configureCLIOutput(Config{Language: "fr", Color: "on"}); err != nil {
 		t.Fatal(err)
 	}
-	if !outputColor {
-		t.Fatal("explicit color yes did not override NO_COLOR")
+	if outputColor {
+		t.Fatal("NO_COLOR was overridden by explicit color")
+	}
+	t.Setenv("NO_COLOR", "")
+	if err := configureOutputColorFor("on", "", true); err != nil || !outputColor {
+		t.Fatalf("explicit color on under normal TTY: outputColor=%t err=%v", outputColor, err)
 	}
 	t.Setenv("TERM", "dumb")
-	if err := configureCLIOutput(Config{Language: "en", Color: "yes"}); err != nil {
+	if err := configureOutputColorFor("on", "", true); err != nil {
 		t.Fatal(err)
 	}
 	if !outputColor {
-		t.Fatal("explicit color yes did not override TERM=dumb")
+		t.Fatal("explicit color on did not override TERM=dumb")
+	}
+	if err := configureOutputColorFor("on", "", false); err != nil || outputColor {
+		t.Fatalf("non-TTY enabled color: outputColor=%t err=%v", outputColor, err)
 	}
 }
 
@@ -85,7 +94,7 @@ func TestConfigureOutputColorPrecedence(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	t.Setenv("TERM", "dumb")
 	t.Setenv("TIMEZONES_OUTPUT_COLOR", "no")
-	if err := configureOutputColor("auto", "yes"); err != nil {
+	if err := configureOutputColorFor("auto", "on", true); err != nil {
 		t.Fatal(err)
 	}
 	if outputColor {
@@ -93,24 +102,33 @@ func TestConfigureOutputColorPrecedence(t *testing.T) {
 	}
 	t.Setenv("TIMEZONES_OUTPUT_COLOR", "")
 	t.Setenv("TERM", "xterm-256color")
-	if err := configureOutputColor("auto", "yes"); err != nil {
+	if err := configureOutputColorFor("auto", "on", true); err != nil {
 		t.Fatal(err)
 	}
-	if !outputColor {
-		t.Fatal("config color yes did not override NO_COLOR")
+	if outputColor {
+		t.Fatal("NO_COLOR did not disable color")
 	}
 	t.Setenv("TERM", "dumb")
-	if err := configureOutputColor("auto", "yes"); err != nil {
+	t.Setenv("NO_COLOR", "")
+	if err := configureOutputColorFor("auto", "on", true); err != nil {
 		t.Fatal(err)
 	}
 	if outputColor {
-		t.Fatal("config color yes overrode TERM=dumb")
+		t.Fatal("config color on overrode TERM=dumb")
 	}
-	if err := configureOutputColor("no", "yes"); err != nil {
+	if err := configureOutputColorFor("off", "on", true); err != nil {
 		t.Fatal(err)
 	}
 	if outputColor {
-		t.Fatal("CLI color no did not override config")
+		t.Fatal("CLI color off did not override config")
+	}
+	t.Setenv("TERM", "xterm-256color")
+	if err := configureOutputColorFor("auto", "invalid", true); err != nil || !outputColor {
+		t.Fatalf("invalid configured color did not fall back to auto: outputColor=%t err=%v", outputColor, err)
+	}
+	t.Setenv("TIMEZONES_OUTPUT_COLOR", "invalid")
+	if err := configureOutputColorFor("auto", "off", true); err != nil || outputColor {
+		t.Fatalf("invalid environment color did not fall through to config: outputColor=%t err=%v", outputColor, err)
 	}
 }
 

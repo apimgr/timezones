@@ -766,20 +766,241 @@ func applyEnvironmentOverrides(values map[string]any, configPath string, firstRu
 			}
 		}
 	}
-	if driver, exists := os.LookupEnv("DATABASE_DRIVER"); firstRun && exists && strings.TrimSpace(driver) != "" {
-		if valueString(mustValueAt(result, "server.database.url")) == "" {
-			setValue(result, "server.database.driver", driver)
-			persistConnectionSeed(configPath, "server.database.driver", driver)
-		} else if parsed, ok := parseConnectionURL(valueString(mustValueAt(result, "server.database.url"))); ok {
-			if schemeDriver := databaseDriverForURL(parsed.scheme); schemeDriver != "" && !sameDatabaseDriver(schemeDriver, driver) {
-				log.Printf("WARN: DATABASE_DRIVER disagrees with the connection URL scheme; using the scheme driver")
-			}
-		} else if strings.TrimSpace(driver) != "" && valueString(mustValueAt(result, "server.database.url")) != "" {
-			setValue(result, "server.database.driver", driver)
-			persistConnectionSeed(configPath, "server.database.driver", driver)
+	applyDatabaseEnvironment(result, configPath, firstRun)
+	applyCacheEnvironment(result, configPath, firstRun)
+	return result
+}
+
+func applyCacheEnvironment(values map[string]any, configPath string, firstRun bool) {
+	names := []string{"CACHE_TYPE", "CACHE_HOST", "CACHE_PORT", "CACHE_DB", "CACHE_USER", "CACHE_PASSWORD"}
+	provided := map[string]string{}
+	for _, name := range names {
+		if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+			provided[name] = value
 		}
 	}
-	return result
+	if len(provided) == 0 {
+		return
+	}
+	if !firstRun {
+		differing := map[string]string{}
+		for name, value := range provided {
+			if cacheEnvironmentValueDiffers(values, name, value) {
+				differing[name] = value
+			}
+		}
+		if len(differing) > 0 {
+			log.Printf("WARN: init-only cache environment variables differ from the saved connection and are ignored: %s", joinSortedKeys(differing))
+		}
+		return
+	}
+	if os.Getenv("CACHE_URL") != "" {
+		log.Printf("WARN: cache environment variables are ignored when CACHE_URL is set: %s", joinSortedKeys(provided))
+		return
+	}
+	if nestedString(values, "server.cache.url") != "" {
+		log.Printf("WARN: separate cache environment variables are ignored because server.cache.url is set: %s", joinSortedKeys(provided))
+		return
+	}
+	typeName := strings.ToLower(provided["CACHE_TYPE"])
+	if typeName == "" && provided["CACHE_HOST"] != "" {
+		typeName = "valkey"
+	}
+	if typeName != "" {
+		setValue(values, "server.cache.type", typeName)
+		persistConnectionSeed(configPath, "server.cache.type", typeName)
+	}
+	if host := provided["CACHE_HOST"]; host != "" {
+		if strings.HasPrefix(strings.ToLower(host), "unix://") {
+			setValue(values, "server.cache.url", host)
+			persistConnectionSeed(configPath, "server.cache.url", host)
+		} else {
+			setValue(values, "server.cache.host", host)
+			persistConnectionSeed(configPath, "server.cache.host", host)
+		}
+	}
+	for _, item := range []struct {
+		name string
+		path string
+		min  int
+	}{
+		{name: "CACHE_PORT", path: "server.cache.port", min: 1},
+		{name: "CACHE_DB", path: "server.cache.db", min: 0},
+	} {
+		text := provided[item.name]
+		if text == "" {
+			continue
+		}
+		parsed, err := strconv.Atoi(text)
+		if err != nil || parsed < item.min || item.name == "CACHE_PORT" && parsed > 65535 {
+			log.Printf("WARN: invalid %s value; ignoring the environment setting", item.name)
+			continue
+		}
+		setValue(values, item.path, parsed)
+		persistConnectionSeed(configPath, item.path, text)
+	}
+	for _, item := range []struct{ name, path string }{{"CACHE_USER", "server.cache.username"}, {"CACHE_PASSWORD", "server.cache.password"}} {
+		if value := provided[item.name]; value != "" {
+			setValue(values, item.path, value)
+			persistConnectionSeed(configPath, item.path, value)
+		}
+	}
+}
+
+func cacheEnvironmentValueDiffers(values map[string]any, name, value string) bool {
+	switch name {
+	case "CACHE_TYPE":
+		return !strings.EqualFold(nestedString(values, "server.cache.type"), value)
+	case "CACHE_HOST":
+		if strings.HasPrefix(strings.ToLower(value), "unix://") {
+			return nestedString(values, "server.cache.url") != value
+		}
+		return nestedString(values, "server.cache.host") != value
+	case "CACHE_PORT", "CACHE_DB":
+		stored, err := strconv.Atoi(value)
+		path := "server.cache.port"
+		if name == "CACHE_DB" {
+			path = "server.cache.db"
+		}
+		current, ok := mustValueAt(values, path).(int)
+		return err != nil || !ok || current != stored
+	case "CACHE_USER":
+		return nestedString(values, "server.cache.username") != value
+	case "CACHE_PASSWORD":
+		return nestedString(values, "server.cache.password") != value
+	default:
+		return true
+	}
+}
+
+func applyDatabaseEnvironment(values map[string]any, configPath string, firstRun bool) {
+	names := []string{"DB_TYPE", "DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DATABASE_DRIVER"}
+	provided := map[string]string{}
+	for _, name := range names {
+		if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+			provided[name] = value
+		}
+	}
+	if len(provided) == 0 {
+		return
+	}
+	if !firstRun {
+		differing := map[string]string{}
+		for name := range provided {
+			if databaseEnvironmentValueDiffers(values, name, provided[name]) {
+				differing[name] = provided[name]
+			}
+		}
+		if len(differing) > 0 {
+			log.Printf("WARN: init-only database environment variables differ from the saved connection and are ignored: %s", joinSortedKeys(differing))
+		}
+		return
+	}
+	if os.Getenv("DATABASE_URL") != "" {
+		log.Printf("WARN: database environment variables are ignored when DATABASE_URL is set: %s", joinSortedKeys(provided))
+		return
+	}
+	if valueString(mustValueAt(values, "server.database.url")) != "" {
+		log.Printf("WARN: separate database environment variables are ignored because server.database.url is set: %s", joinSortedKeys(provided))
+		return
+	}
+	driver := strings.ToLower(provided["DB_TYPE"])
+	legacyDriver := strings.ToLower(provided["DATABASE_DRIVER"])
+	if driver == "" {
+		driver = legacyDriver
+	} else if legacyDriver != "" && !sameDatabaseDriver(driver, legacyDriver) {
+		log.Printf("WARN: DB_TYPE and DATABASE_DRIVER differ; using DB_TYPE")
+	}
+	host := provided["DB_HOST"]
+	if driver == "" && host != "" && (filepath.IsAbs(host) || strings.HasPrefix(strings.ToLower(host), "file:")) {
+		driver = "sqlite"
+	}
+	if driver == "" {
+		message := "DB_TYPE is required for DB_HOST unless DB_HOST is a SQLite file path"
+		log.Printf("ERROR: %s", message)
+		setValue(values, "server.database.init_error", message)
+		return
+	}
+	switch driver {
+	case "sqlite", "sqlite2", "sqlite3":
+		setValue(values, "server.database.driver", "sqlite")
+		persistConnectionSeed(configPath, "server.database.driver", "sqlite")
+		if host != "" {
+			connection := host
+			if filepath.IsAbs(host) {
+				connection = (&url.URL{Scheme: "file", Path: host}).String()
+			}
+			if !strings.HasPrefix(strings.ToLower(connection), "file:") {
+				log.Printf("WARN: DB_HOST must be a file URL or absolute path for SQLite; ignoring DB_HOST")
+			} else {
+				setValue(values, "server.database.url", connection)
+				persistConnectionSeed(configPath, "server.database.url", connection)
+			}
+		}
+		warnIgnoredDatabaseFields(provided, "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD")
+	case "libsql", "turso":
+		setValue(values, "server.database.driver", "libsql")
+		persistConnectionSeed(configPath, "server.database.driver", "libsql")
+		if host != "" {
+			connection := host
+			if !strings.Contains(connection, "://") {
+				connection = "libsql://" + connection
+			}
+			setValue(values, "server.database.url", connection)
+			persistConnectionSeed(configPath, "server.database.url", connection)
+		}
+		if password := provided["DB_PASSWORD"]; password != "" {
+			setValue(values, "server.database.token", password)
+			persistConnectionSeed(configPath, "server.database.token", password)
+		}
+		warnIgnoredDatabaseFields(provided, "DB_PORT", "DB_NAME", "DB_USER")
+	default:
+		message := fmt.Sprintf("unsupported DB_TYPE %q; supported values are sqlite and libsql", driver)
+		log.Printf("ERROR: %s", message)
+		setValue(values, "server.database.init_error", message)
+	}
+}
+
+func databaseEnvironmentValueDiffers(values map[string]any, name, value string) bool {
+	driver := nestedString(values, "server.database.driver")
+	connection := nestedString(values, "server.database.url")
+	switch name {
+	case "DB_TYPE", "DATABASE_DRIVER":
+		return !sameDatabaseDriver(driver, value)
+	case "DB_HOST":
+		expected := value
+		if strings.EqualFold(driver, "libsql") && !strings.Contains(expected, "://") {
+			expected = "libsql://" + expected
+		} else if strings.EqualFold(driver, "sqlite") && filepath.IsAbs(expected) {
+			expected = (&url.URL{Scheme: "file", Path: expected}).String()
+		}
+		return connection != expected
+	case "DB_PASSWORD":
+		return nestedString(values, "server.database.token") != value
+	default:
+		return false
+	}
+}
+
+func warnIgnoredDatabaseFields(provided map[string]string, fields ...string) {
+	ignored := []string{}
+	for _, name := range fields {
+		if provided[name] != "" {
+			ignored = append(ignored, name)
+		}
+	}
+	if len(ignored) > 0 {
+		log.Printf("WARN: database environment variables are not used by the selected driver: %s", strings.Join(ignored, ", "))
+	}
+}
+
+func joinSortedKeys(values map[string]string) string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return strings.Join(keys, ", ")
 }
 
 func validPortSetting(value string) bool {
@@ -2310,6 +2531,18 @@ func validateDatabaseConnection(values map[string]any, origins map[string]source
 func validateCacheConnection(values map[string]any, origins map[string]sourceInfo) {
 	connection := nestedString(values, "server.cache.url")
 	if connection == "" {
+		return
+	}
+	if strings.HasPrefix(strings.ToLower(connection), "unix://") {
+		parsed, err := url.Parse(connection)
+		if err != nil || !filepath.IsAbs(parsed.Path) || parsed.RawQuery != "" || parsed.Fragment != "" {
+			logInvalidConnection(origins, "server.cache.url")
+			return
+		}
+		if typeName := nestedString(values, "server.cache.type"); typeName != "redis" && typeName != "valkey" {
+			setValue(values, "server.cache.type", "valkey")
+		}
+		setValue(values, "server.cache.tls", false)
 		return
 	}
 	parsed, ok := parseConnectionURL(connection)

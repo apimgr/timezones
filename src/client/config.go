@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apimgr/timezones/src/config"
 	"github.com/spf13/viper"
 )
 
@@ -151,6 +153,22 @@ func validateCLIOutputSettings(cfg *viper.Viper) error {
 	pager := cfg.GetString("output.pager")
 	if pager != "auto" && pager != "always" && pager != "never" {
 		return fmt.Errorf("output.pager must be auto, always, or never")
+	}
+	color := strings.TrimSpace(cfg.GetString("output.color"))
+	if color != "" && !strings.EqualFold(color, "auto") {
+		if _, err := config.ParseBool(color, false); err != nil {
+			profileOutput, _ := cfg.GetStringMap("output")["color"]
+			profileColor := strings.TrimSpace(fmt.Sprint(profileOutput))
+			if profileColor != "" && !strings.EqualFold(profileColor, "auto") {
+				if _, profileErr := config.ParseBool(profileColor, false); profileErr == nil {
+					slog.Warn("invalid color environment override; using profile setting", "key", "TIMEZONES_OUTPUT_COLOR")
+					cfg.Set("output.color", profileOutput)
+					return nil
+				}
+			}
+			slog.Warn("invalid color setting, using automatic detection", "key", "output.color")
+			cfg.Set("output.color", "auto")
+		}
 	}
 	return nil
 }

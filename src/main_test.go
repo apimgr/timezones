@@ -10,7 +10,7 @@ func TestParseConfigMapsFlagsAndBuildMetadata(t *testing.T) {
 		"--port=8088", "--address=127.0.0.1", "--config=/config", "--data=/data",
 		"--cache=/cache", "--log=/logs", "--backup=/backup", "--pid=/run/timezones.pid",
 		"--baseurl=/tz", "--version", "--status", "--help", "--i2p",
-		"--shell=completions", "--color=yes", "--lang=fr", "--daemon",
+		"--shell=completions", "--color=on", "--lang=fr", "--daemon",
 		"--service=restart", "--maintenance=backup", "--mode=production", "--debug",
 		"--update", "--", "backup.tar.gz",
 	})
@@ -23,7 +23,7 @@ func TestParseConfigMapsFlagsAndBuildMetadata(t *testing.T) {
 	if cfg.Port != "8088" || cfg.Address != "127.0.0.1" || cfg.ConfigDir != "/config" || cfg.DataDir != "/data" || cfg.CacheDir != "/cache" || cfg.LogsDir != "/logs" || cfg.BackupDir != "/backup" || cfg.PIDFile != "/run/timezones.pid" || cfg.BaseURL != "/tz" {
 		t.Fatalf("directory and listener options = %#v", cfg)
 	}
-	if !cfg.ShowVersion || !cfg.ShowStatus || !cfg.ShowHelp || cfg.I2P != "true" || cfg.Service != "restart" || cfg.Maintenance != "backup" || cfg.Mode != "production" || !cfg.Debug || !cfg.DebugSet || cfg.UpdateCommand != "true" || !cfg.Daemon || cfg.Color != "yes" || cfg.Language != "fr" || cfg.Shell != "completions" {
+	if !cfg.ShowVersion || !cfg.ShowStatus || !cfg.ShowHelp || cfg.I2P != "true" || cfg.Service != "restart" || cfg.Maintenance != "backup" || cfg.Mode != "production" || !cfg.Debug || !cfg.DebugSet || cfg.UpdateCommand != "true" || !cfg.Daemon || cfg.Color != "on" || cfg.Language != "fr" || cfg.Shell != "completions" {
 		t.Fatalf("command options = %#v", cfg)
 	}
 	if !reflect.DeepEqual(cfg.Args, []string{"backup.tar.gz"}) {

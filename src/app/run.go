@@ -1068,6 +1068,9 @@ func i2pHealth(status overlay.I2PStatus) map[string]any {
 
 func openDatabase(cfg *config.Config, dataDir string, legacySecrets map[string]string) (*database.Store, error) {
 	settings := cfg.Server.Database
+	if message, _ := settings["init_error"].(string); message != "" {
+		return nil, errors.New(message)
+	}
 	driver, _ := settings["driver"].(string)
 	if driver == "" {
 		driver = "sqlite"
@@ -1310,7 +1313,7 @@ func printHelp() {
 	fmt.Fprintf(&help, "--daemon                               - %s\n", text("daemon"))
 	fmt.Fprintf(&help, "--debug                                - %s\n", text("debug"))
 	fmt.Fprintf(&help, "--i2p                                  - %s\n", text("i2p"))
-	fmt.Fprintf(&help, "--color {auto|yes|no}                  - %s\n", text("color"))
+	fmt.Fprintf(&help, "--color {auto|on|off}                  - %s\n", text("color"))
 	fmt.Fprintf(&help, "--lang CODE                            - %s\n\n", text("lang"))
 	fmt.Fprintf(&help, "%s:\n", text("service_heading"))
 	fmt.Fprintf(&help, "--service CMD                          - %s\n", text("service"))

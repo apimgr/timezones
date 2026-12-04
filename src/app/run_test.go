@@ -13,8 +13,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apimgr/timezones/src/config"
 	"github.com/apimgr/timezones/src/geoip"
 )
+
+func TestOpenDatabaseRejectsEnvironmentSelectionError(t *testing.T) {
+	cfg := &config.Config{Server: config.ServerConfig{Database: map[string]any{
+		"driver": "sqlite", "init_error": "DB_TYPE is required for DB_HOST",
+	}}}
+	store, err := openDatabase(cfg, t.TempDir(), nil)
+	if store != nil || err == nil || !strings.Contains(err.Error(), "DB_TYPE") {
+		t.Fatalf("openDatabase() = (%v, %v), want DB_TYPE configuration error", store, err)
+	}
+}
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 

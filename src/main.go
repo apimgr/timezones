@@ -53,7 +53,7 @@ func parseConfig(args []string) (app.Config, error) {
 	mode := flags.String("mode", "", "Application mode (production, development, debug)")
 	debug := flags.Bool("debug", false, "Enable debug diagnostics")
 	baseDaemon := flags.Bool("daemon", false, "Detach from terminal")
-	color := flags.String("color", "auto", "Color output (auto, yes, no)")
+	color := flags.String("color", "auto", "Color output (auto, on, off)")
 	language := flags.String("lang", "auto", "Language for output")
 	var updateCommand optionalStringFlag
 	flags.Var(&updateCommand, "update", "Check or install updates (check, yes, branch <stable|beta|devel>)")
