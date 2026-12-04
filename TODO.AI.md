@@ -2,6 +2,8 @@
 
 ## P1 — Remaining specification requirements
 
+Dependency order: complete configuration provenance and path handling (items 1–4) before integrating database recovery (items 6–7). Update recovery (item 5) and frontend work (items 8–10) are independent and can proceed alongside that foundation. Finish with the required verification and FINAL CHECKPOINT review.
+
 1. Complete the real-empty key catalogue and validate environment/flag overrides with correct provenance and lower-layer shadowing.
 2. Finish legacy-key migration handling: preserve comments attached to renamed keys and provide a read-only fallback that still loads migrated values in memory. Unrelated file content and exact `.bak` copies are preserved now.
 3. Expose the effective source for every merged key in configuration diagnostics, with secrets always masked.
@@ -12,5 +14,3 @@
 8. Move the server-rendered page templates to the required base/public/account/admin layouts and shared partials, and render the homepage from the homepage data contract using catalog components. The app currently uses a single conditional `base.html` and project-specific home markup.
 9. Reconcile all template classes with the CSS component catalog and implement its CSS lint/conformance gate. Navigation now uses `.nav-link` with `aria-current` and the URL-list classes have component rules. The shared header is one-row, has an icon-only preferences link, and omits its theme form on Preferences; the cookie banner still lacks the required banner-dock, manage-preferences control, and granular preferences dialog.
 10. Complete service-worker public-page variant caching and invalidation, including server response headers and page-to-worker variant messages. Navigation retry and translated offline/unavailable fallbacks are implemented; cached page variants remain URL-keyed.
-11. Implement the new secrets classification and synchronization behavior for clustered deployments, including encrypted replica handling and failover rules.
-12. Resolve the existing repository-wide `golangci-lint` findings. The full run reports 65 findings across existing files; the current diff passes `golangci-lint run --new-from-rev=HEAD` with zero findings.
