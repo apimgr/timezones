@@ -421,8 +421,8 @@ These variables are init-only and seed configuration on the first run only:
 | `APPLICATION_NAME` / `APPLICATION_TAGLINE` | `server.branding.title` / `server.branding.tagline` |
 | `DB_TYPE` / `DATABASE_DRIVER` | `server.database.driver`; `DB_TYPE` wins and `DATABASE_DRIVER` is a deprecated alias |
 | `DB_HOST` | `server.database.url` for a SQLite file path or a libSQL host |
-| `DB_PASSWORD` | `server.database.token` in `secrets.yml` for libSQL |
-| `DB_PORT`, `DB_NAME`, `DB_USER` | Separate database fields; ignored with a warning for this project's SQLite and libSQL drivers |
+| `DB_TOKEN` | `server.database.token` in `secrets.yml` for libSQL |
+| `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Unsupported by the SQLite and libSQL drivers; ignored with one warning naming the variables |
 | `DATABASE_URL` / `CACHE_URL` | `server.database.url` / `server.cache.url`; credential-bearing URLs are stored in `secrets.yml` |
 | `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER` | Separate `server.cache` fields; `CACHE_HOST` without a type selects Valkey, and a `unix://` host is saved as the cache URL |
 | `CACHE_PASSWORD` | `server.cache.password` in `secrets.yml` |
@@ -433,7 +433,7 @@ These variables are init-only and seed configuration on the first run only:
 
 `DATABASE_URL` takes precedence over all `DB_*` variables and causes one
 warning naming the ignored variables. `DB_TYPE` and `DB_HOST` can select
-SQLite or remote libSQL on first run; `DB_PASSWORD` seeds the libSQL token in
+SQLite or remote libSQL on first run; `DB_TOKEN` seeds the libSQL token in
 `secrets.yml`. These database variables are ignored after first run.
 
 `CACHE_URL` takes precedence over all `CACHE_*` variables and causes one
