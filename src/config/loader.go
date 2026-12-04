@@ -3055,10 +3055,19 @@ func migrateDropInDirectory(path string) error {
 
 func migrateConfigLayout(path string) error {
 	secretPath := filepath.Join(filepath.Dir(path), "secrets.yml")
+	existingSecretFileValues := map[string]any{}
 	existingSecrets := map[string]any{}
-	if parsed, err := readConfigFile(secretPath); err == nil {
+	secretData, secretReadErr := os.ReadFile(secretPath)
+	if secretReadErr == nil {
+		parsed, err := readConfigFile(secretPath)
+		if err != nil {
+			return fmt.Errorf("read secrets file before migration: %w", err)
+		}
+		existingSecretFileValues = cloneMap(parsed.values)
 		existingSecrets = cloneMap(parsed.values)
 		filterSecretConfig(existingSecrets, "", parsed.lines, secretPath)
+	} else if !errors.Is(secretReadErr, os.ErrNotExist) {
+		return fmt.Errorf("read secrets file before migration: %w", secretReadErr)
 	}
 	migratedSecrets := map[string]any{}
 	type fileChange struct {
@@ -3068,6 +3077,13 @@ func migrateConfigLayout(path string) error {
 	}
 	changes := []fileChange{}
 	process := func(file string) error {
+		if file != path {
+			resolved, resolveErr := resolveDropIn(activeDropInDir(filepath.Dir(path)), file)
+			if resolveErr != nil {
+				return resolveErr
+			}
+			file = resolved
+		}
 		originalData, err := os.ReadFile(file)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -3105,8 +3121,12 @@ func migrateConfigLayout(path string) error {
 		}
 	}
 	if len(migratedSecrets) > 0 {
-		secrets := mergeValues(migratedSecrets, existingSecrets, defaultValues(), "", map[string]sourceInfo{}, nil, secretPath)
-		if err := writeYAMLAtomic(secretPath, secrets, ""); err != nil {
+		mergedSecretValues := mergeValues(migratedSecrets, existingSecrets, defaultValues(), "", map[string]sourceInfo{}, nil, secretPath)
+		secrets := cloneMap(existingSecretFileValues)
+		for key, value := range mergedSecretValues {
+			setValue(secrets, key, cloneValue(value))
+		}
+		if err := writeConfigPreservingComments(secretPath, secretData, existingSecretFileValues, secrets); err != nil {
 			return err
 		}
 	}
@@ -3114,11 +3134,116 @@ func migrateConfigLayout(path string) error {
 		if err := writeAtomic(change.path+".bak", change.data, 0600); err != nil {
 			return err
 		}
-		if err := writeYAMLAtomic(change.path, change.values, ""); err != nil {
+		parsed, err := readConfigFile(change.path)
+		if err != nil {
+			return fmt.Errorf("read config file before migration rewrite: %w", err)
+		}
+		if err := writeConfigPreservingComments(change.path, change.data, parsed.values, change.values); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func writeConfigPreservingComments(path string, original []byte, before, after map[string]any) error {
+	var document yaml.Node
+	if len(original) > 0 {
+		if err := yaml.Unmarshal(original, &document); err != nil {
+			return err
+		}
+	} else {
+		root, err := orderedYAMLNode(after)
+		if err != nil {
+			return err
+		}
+		document = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{root}}
+	}
+	if len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
+		return errors.New("configuration root must be a mapping")
+	}
+	if err := syncYAMLMapping(document.Content[0], before, after); err != nil {
+		return err
+	}
+	content, err := yaml.Marshal(&document)
+	if err != nil {
+		return err
+	}
+	return writeAtomic(path, content, 0600)
+}
+
+func syncYAMLMapping(node *yaml.Node, before, after map[string]any) error {
+	if node.Kind != yaml.MappingNode {
+		return errors.New("configuration value must be a mapping")
+	}
+	for index := 0; index+1 < len(node.Content); {
+		keyNode, valueNode := node.Content[index], node.Content[index+1]
+		key := keyNode.Value
+		oldValue, existedBefore := before[key]
+		newValue, existsAfter := after[key]
+		if !existsAfter {
+			node.Content = append(node.Content[:index], node.Content[index+2:]...)
+			continue
+		}
+		if existedBefore && reflect.DeepEqual(oldValue, newValue) {
+			index += 2
+			continue
+		}
+		oldMap, oldIsMap := oldValue.(map[string]any)
+		newMap, newIsMap := newValue.(map[string]any)
+		if existedBefore && oldIsMap && newIsMap && valueNode.Kind == yaml.MappingNode {
+			if err := syncYAMLMapping(valueNode, oldMap, newMap); err != nil {
+				return err
+			}
+			index += 2
+			continue
+		}
+		encoded, err := orderedYAMLNode(newValue)
+		if err != nil {
+			return err
+		}
+		copyYAMLComments(encoded, valueNode)
+		node.Content[index+1] = encoded
+		index += 2
+	}
+	missing := make([]string, 0, len(after))
+	for key := range after {
+		if _, exists := before[key]; !exists && configYAMLMappingValue(node, key) == nil {
+			missing = append(missing, key)
+		}
+	}
+	sort.Slice(missing, func(i, j int) bool {
+		left, right := configKeyOrder(missing[i]), configKeyOrder(missing[j])
+		if left != right {
+			return left < right
+		}
+		return missing[i] < missing[j]
+	})
+	for _, key := range missing {
+		valueNode, err := orderedYAMLNode(after[key])
+		if err != nil {
+			return err
+		}
+		node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, valueNode)
+	}
+	return nil
+}
+
+func configYAMLMappingValue(node *yaml.Node, key string) *yaml.Node {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for index := 0; index+1 < len(node.Content); index += 2 {
+		if node.Content[index].Value == key {
+			return node.Content[index+1]
+		}
+	}
+	return nil
+}
+
+func copyYAMLComments(target, source *yaml.Node) {
+	target.HeadComment = source.HeadComment
+	target.LineComment = source.LineComment
+	target.FootComment = source.FootComment
 }
 
 func extractSecretValues(values map[string]any, prefix string) map[string]any {
