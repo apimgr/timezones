@@ -335,6 +335,32 @@ func TestMergedConfigurationLayers(t *testing.T) {
 	}
 }
 
+func TestInvalidHigherLayersFallBackToValidLowerLayer(t *testing.T) {
+	resetGlobalState(t)
+	dir := t.TempDir()
+	base := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(base, []byte("server:\n  mode: debug\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dropInDir := filepath.Join(dir, "server.d")
+	if err := os.Mkdir(dropInDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{"10-invalid.yml": "not-a-mode", "20-invalid.yml": "also-invalid"} {
+		content := "server:\n  mode: " + value + "\n"
+		if err := os.WriteFile(filepath.Join(dropInDir, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, err := Load(base)
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if cfg.Server.Mode != "debug" {
+		t.Fatalf("invalid overrides produced mode %q, want lower valid value debug", cfg.Server.Mode)
+	}
+}
+
 func TestNullInsideListResetsContainingSetting(t *testing.T) {
 	defaults := defaultValues()
 	base := cloneMap(defaults)

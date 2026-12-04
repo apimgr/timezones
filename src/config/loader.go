@@ -33,8 +33,16 @@ import (
 )
 
 type sourceInfo struct {
-	file string
-	line int
+	file    string
+	line    int
+	stack   []sourceValue
+	invalid bool
+}
+
+type sourceValue struct {
+	file  string
+	line  int
+	value any
 }
 
 var environmentReference = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)
@@ -449,8 +457,7 @@ func loadMerged(path string, firstRun bool) (*Config, error) {
 	}
 	values = substituteEnvironment(values)
 	values = applyEnvironmentOverrides(values, path, firstRun)
-	values = validateValues(values, defaultValues(), origins)
-	values = validateCacheTLSFiles(filepath.Dir(path), values, defaultValues(), origins)
+	values = validateValuesLayered(values, defaultValues(), origins, filepath.Dir(path))
 	secretPath := filepath.Join(filepath.Dir(path), "secrets.yml")
 	values = generateSecrets(secretPath, values)
 	values = secureDNSCredentials(secretPath, values, origins)
@@ -1327,11 +1334,14 @@ func mergeValues(base, overlay, defaults map[string]any, prefix string, origins 
 			result[key] = mergeValues(baseChild, child, defaults, path, origins, lines, source)
 			continue
 		}
-		if previous, ok := origins[path]; ok && previous.file != source {
+		previous := origins[path]
+		if previous.file != "" && previous.file != source {
 			slog.Debug("configuration key overridden", "key", path, "previous_file", previous.file, "file", source)
 		}
 		result[key] = cloneValue(value)
-		origins[path] = sourceInfo{file: source, line: lines[path]}
+		stack := append([]sourceValue(nil), previous.stack...)
+		stack = append(stack, sourceValue{file: source, line: lines[path], value: cloneValue(value)})
+		origins[path] = sourceInfo{file: source, line: lines[path], stack: stack}
 	}
 	return result
 }
@@ -1349,6 +1359,108 @@ func containsNullValue(value any) bool {
 }
 
 func validateValues(values, defaults map[string]any, origins map[string]sourceInfo) map[string]any {
+	return validateValuesLayered(values, defaults, origins, "")
+}
+
+func validateValuesLayered(values, defaults map[string]any, origins map[string]sourceInfo, configDir string) map[string]any {
+	baseValues := cloneMap(values)
+	rejected := map[string]map[int]bool{}
+	reported := map[string]bool{}
+	maxAttempts := 2
+	for _, origin := range origins {
+		maxAttempts += len(origin.stack)
+	}
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		result := cloneMap(baseValues)
+		workingOrigins := cloneSourceInfoMap(origins)
+		for path, rejectedIndices := range rejected {
+			origin := workingOrigins[path]
+			selected := -1
+			for index := len(origin.stack) - 1; index >= 0; index-- {
+				if !rejectedIndices[index] {
+					selected = index
+					break
+				}
+			}
+			if selected >= 0 {
+				candidate := origin.stack[selected]
+				candidateValues := map[string]any{}
+				setValue(candidateValues, path, cloneValue(candidate.value))
+				candidateValues = substituteEnvironment(candidateValues)
+				candidateValue, _ := valueAt(candidateValues, path)
+				setValue(result, path, cloneValue(candidateValue))
+				origin.file, origin.line = candidate.file, candidate.line
+			} else {
+				defaultValue, _ := valueAt(defaults, path)
+				setValue(result, path, cloneValue(defaultValue))
+				origin.file, origin.line = "", 0
+			}
+			origin.invalid = false
+			workingOrigins[path] = origin
+		}
+		if configDir != "" {
+			result = validateCacheTLSFiles(configDir, result, defaults, workingOrigins)
+		}
+		result = validateValuesOnce(result, defaults, workingOrigins)
+		invalidPaths := []string{}
+		for path, origin := range workingOrigins {
+			if origin.invalid {
+				currentValue, _ := valueAt(result, path)
+				defaultValue, _ := valueAt(defaults, path)
+				if origin.file == "" && len(origin.stack) == 0 && reflect.DeepEqual(currentValue, defaultValue) {
+					origin.invalid = false
+					workingOrigins[path] = origin
+					continue
+				}
+				invalidPaths = append(invalidPaths, path)
+			}
+		}
+		if len(invalidPaths) == 0 {
+			for path, origin := range workingOrigins {
+				origins[path] = origin
+			}
+			if nestedString(result, "server.contact.admin.email") == "" {
+				origin := workingOrigins["server.contact.admin.email"]
+				log.Printf("WARN: server.contact.admin.email is unset in %s line %d; email notifications are disabled", origin.file, origin.line)
+			}
+			return result
+		}
+		sort.Strings(invalidPaths)
+		for _, path := range invalidPaths {
+			origin := workingOrigins[path]
+			index := -1
+			for candidateIndex := len(origin.stack) - 1; candidateIndex >= 0; candidateIndex-- {
+				candidate := origin.stack[candidateIndex]
+				if candidate.file == origin.file && candidate.line == origin.line {
+					index = candidateIndex
+					break
+				}
+			}
+			if rejected[path] == nil {
+				rejected[path] = map[int]bool{}
+			}
+			rejected[path][index] = true
+			reportKey := fmt.Sprintf("%s:%d:%s", origin.file, origin.line, path)
+			if !reported[reportKey] {
+				log.Printf("WARN: invalid configuration value in %s line %d key %s; using the next lower layer", origin.file, origin.line, path)
+				reported[reportKey] = true
+			}
+		}
+	}
+	log.Printf("WARN: configuration validation exceeded the fallback limit; using built-in defaults for invalid values")
+	return validateValuesOnce(cloneMap(defaults), defaults, map[string]sourceInfo{})
+}
+
+func cloneSourceInfoMap(sources map[string]sourceInfo) map[string]sourceInfo {
+	cloned := make(map[string]sourceInfo, len(sources))
+	for path, source := range sources {
+		source.stack = append([]sourceValue(nil), source.stack...)
+		cloned[path] = source
+	}
+	return cloned
+}
+
+func validateValuesOnce(values, defaults map[string]any, origins map[string]sourceInfo) map[string]any {
 	result := cloneMap(values)
 	validateTypes(result, defaults, origins, "")
 	validateEncryptionKey(result, defaults, origins)
@@ -1433,10 +1545,6 @@ func validateValues(values, defaults map[string]any, origins map[string]sourceIn
 	validateCORS(result, defaults, origins)
 	validateCompressionTypes(result, defaults, origins)
 	validateTracking(result, defaults, origins)
-	if nestedString(result, "server.contact.admin.email") == "" {
-		origin := origins["server.contact.admin.email"]
-		log.Printf("WARN: server.contact.admin.email is unset in %s line %d; email notifications are disabled", origin.file, origin.line)
-	}
 	return result
 }
 
@@ -2545,7 +2653,8 @@ func resetInvalid(values, defaults map[string]any, origins map[string]sourceInfo
 	defaultValue, _ := valueAt(defaults, path)
 	setValue(values, path, cloneValue(defaultValue))
 	origin := origins[path]
-	log.Printf("WARN: invalid configuration value in %s line %d key %s; using default", origin.file, origin.line, path)
+	origin.invalid = true
+	origins[path] = origin
 }
 
 func validateString(values, defaults map[string]any, origins map[string]sourceInfo, path string, valid func(string) bool) {
@@ -2561,7 +2670,8 @@ func validateString(values, defaults map[string]any, origins map[string]sourceIn
 	defaultValue, _ := valueAt(defaults, path)
 	setValue(values, path, cloneValue(defaultValue))
 	origin := origins[path]
-	log.Printf("WARN: invalid configuration value in %s line %d key %s; using default", origin.file, origin.line, path)
+	origin.invalid = true
+	origins[path] = origin
 }
 
 func validListenAddress(value string) bool {
