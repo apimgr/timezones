@@ -174,18 +174,21 @@ func assertHeaderConformance(t *testing.T, root *html.Node, pagePath string) {
 		}
 	}
 	for _, link := range descendants(children[1], "a") {
-		current := attributeValue(link, "aria-current") == "page"
-		if hasClass(link, "active") != current {
-			t.Errorf("header navigation link %q must pair .active with aria-current=page", attributeValue(link, "href"))
+		ariaCurrent := attributeValue(link, "aria-current")
+		if !hasClass(link, "nav-link") || hasClass(link, "active") || ariaCurrent != "" && ariaCurrent != "page" {
+			t.Errorf("header navigation link %q must use .nav-link and aria-current without an .active class", attributeValue(link, "href"))
 		}
 	}
 	if len(children) < 4 {
 		return
 	}
 	actions := elementChildren(children[3])
-	if pagePath == "/server/healthz" {
+	if len(actions) > 0 && (attributeValue(actions[0], "aria-label") == "" || strings.TrimSpace(directText(actions[0])) != "") {
+		t.Error("preferences header link must be icon-only and have an accessible label")
+	}
+	if pagePath == "/server/healthz" || pagePath == "/server/preferences" {
 		if len(actions) != 1 || actions[0].Data != "a" || !hasClass(actions[0], "site-header-link") {
-			t.Errorf("read-only health page actions must contain only the preferences link")
+			t.Errorf("%s header actions must contain only the preferences link", pagePath)
 		}
 		return
 	}

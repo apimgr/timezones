@@ -821,7 +821,7 @@ func TestSecretConnectionURLDetection(t *testing.T) {
 
 func TestInitOnlyEnvironmentSeedsFirstRunOnly(t *testing.T) {
 	resetGlobalState(t)
-	for _, name := range []string{"MODE", "SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM_NAME", "SMTP_FROM_EMAIL", "SMTP_TLS", "SMTP_PORT", "DATABASE_URL", "DB_TYPE", "DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DATABASE_DRIVER", "CACHE_URL", "CACHE_TYPE", "CACHE_HOST", "CACHE_PORT", "CACHE_DB", "CACHE_USER", "CACHE_PASSWORD", "I2P_ENABLED"} {
+	for _, name := range []string{"MODE", "SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM_NAME", "SMTP_FROM_EMAIL", "SMTP_TLS", "SMTP_PORT", "DATABASE_URL", "DB_TYPE", "DB_HOST", "DB_TOKEN", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DATABASE_DRIVER", "CACHE_URL", "CACHE_TYPE", "CACHE_HOST", "CACHE_PORT", "CACHE_DB", "CACHE_USER", "CACHE_PASSWORD", "I2P_ENABLED"} {
 		t.Setenv(name, "")
 	}
 	t.Setenv("PORT", "12345")
@@ -902,12 +902,17 @@ func TestSeparateCacheEnvironmentSeedsFirstRunOnly(t *testing.T) {
 
 func TestSeparateDatabaseEnvironmentSeedsFirstRunOnly(t *testing.T) {
 	resetGlobalState(t)
-	for _, name := range []string{"DATABASE_URL", "DATABASE_DRIVER"} {
+	for _, name := range []string{"DATABASE_URL", "DATABASE_DRIVER", "DB_PASSWORD"} {
 		t.Setenv(name, "")
 	}
 	t.Setenv("DB_TYPE", "libsql")
 	t.Setenv("DB_HOST", "db.example.test")
-	t.Setenv("DB_PASSWORD", "database-token")
+	t.Setenv("DB_TOKEN", "database-token")
+	t.Setenv("DB_PASSWORD", "legacy-password")
+	previousWriter := log.Writer()
+	var output bytes.Buffer
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previousWriter) })
 	dir := t.TempDir()
 	path := filepath.Join(dir, "server.yml")
 	cfg, err := Load(path)
@@ -927,6 +932,9 @@ func TestSeparateDatabaseEnvironmentSeedsFirstRunOnly(t *testing.T) {
 	if !strings.Contains(string(secretData), "token: database-token") {
 		t.Fatalf("database token was not saved to secrets.yml: %s", secretData)
 	}
+	if strings.Contains(string(secretData), "legacy-password") || strings.Contains(output.String(), "legacy-password") || !strings.Contains(output.String(), "DB_PASSWORD") {
+		t.Fatalf("legacy DB_PASSWORD was not safely ignored: secrets=%s logs=%s", secretData, output.String())
+	}
 	t.Setenv("DB_HOST", "changed.example.test")
 	cfg, err = Reload()
 	if err != nil {
@@ -939,7 +947,7 @@ func TestSeparateDatabaseEnvironmentSeedsFirstRunOnly(t *testing.T) {
 
 func TestDatabaseHostWithoutTypeDoesNotFallBackToSQLite(t *testing.T) {
 	resetGlobalState(t)
-	for _, name := range []string{"DATABASE_URL", "DB_TYPE", "DATABASE_DRIVER", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"} {
+	for _, name := range []string{"DATABASE_URL", "DB_TYPE", "DATABASE_DRIVER", "DB_TOKEN", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"} {
 		t.Setenv(name, "")
 	}
 	t.Setenv("DB_HOST", "database.example.test")

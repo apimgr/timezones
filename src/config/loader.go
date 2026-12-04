@@ -874,21 +874,42 @@ func cacheEnvironmentValueDiffers(values map[string]any, name, value string) boo
 }
 
 func applyDatabaseEnvironment(values map[string]any, configPath string, firstRun bool) {
-	names := []string{"DB_TYPE", "DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DATABASE_DRIVER"}
+	names := []string{"DB_TYPE", "DB_HOST", "DB_TOKEN", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DATABASE_DRIVER"}
 	provided := map[string]string{}
+	legacy := map[string]string{}
 	for _, name := range names {
 		if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+			if name == "DB_PORT" || name == "DB_NAME" || name == "DB_USER" || name == "DB_PASSWORD" {
+				legacy[name] = value
+				continue
+			}
 			provided[name] = value
 		}
 	}
-	if len(provided) == 0 {
+	if len(provided) == 0 && len(legacy) == 0 {
 		return
+	}
+	if os.Getenv("DATABASE_URL") != "" {
+		ignored := make(map[string]string, len(provided)+len(legacy))
+		for name, value := range provided {
+			ignored[name] = value
+		}
+		for name, value := range legacy {
+			ignored[name] = value
+		}
+		if len(ignored) > 0 {
+			log.Printf("WARN: database environment variables are ignored when DATABASE_URL is set: %s", joinSortedKeys(ignored))
+		}
+		return
+	}
+	if len(legacy) > 0 {
+		log.Printf("WARN: database environment variables are unsupported and ignored: %s", joinSortedKeys(legacy))
 	}
 	if !firstRun {
 		differing := map[string]string{}
-		for name := range provided {
-			if databaseEnvironmentValueDiffers(values, name, provided[name]) {
-				differing[name] = provided[name]
+		for name, value := range provided {
+			if databaseEnvironmentValueDiffers(values, name, value) {
+				differing[name] = value
 			}
 		}
 		if len(differing) > 0 {
@@ -896,8 +917,7 @@ func applyDatabaseEnvironment(values map[string]any, configPath string, firstRun
 		}
 		return
 	}
-	if os.Getenv("DATABASE_URL") != "" {
-		log.Printf("WARN: database environment variables are ignored when DATABASE_URL is set: %s", joinSortedKeys(provided))
+	if len(provided) == 0 {
 		return
 	}
 	if valueString(mustValueAt(values, "server.database.url")) != "" {
@@ -937,7 +957,7 @@ func applyDatabaseEnvironment(values map[string]any, configPath string, firstRun
 				persistConnectionSeed(configPath, "server.database.url", connection)
 			}
 		}
-		warnIgnoredDatabaseFields(provided, "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD")
+		warnIgnoredDatabaseFields(provided, "DB_TOKEN")
 	case "libsql", "turso":
 		setValue(values, "server.database.driver", "libsql")
 		persistConnectionSeed(configPath, "server.database.driver", "libsql")
@@ -949,9 +969,9 @@ func applyDatabaseEnvironment(values map[string]any, configPath string, firstRun
 			setValue(values, "server.database.url", connection)
 			persistConnectionSeed(configPath, "server.database.url", connection)
 		}
-		if password := provided["DB_PASSWORD"]; password != "" {
-			setValue(values, "server.database.token", password)
-			persistConnectionSeed(configPath, "server.database.token", password)
+		if token := provided["DB_TOKEN"]; token != "" {
+			setValue(values, "server.database.token", token)
+			persistConnectionSeed(configPath, "server.database.token", token)
 		}
 		warnIgnoredDatabaseFields(provided, "DB_PORT", "DB_NAME", "DB_USER")
 	default:
@@ -975,7 +995,7 @@ func databaseEnvironmentValueDiffers(values map[string]any, name, value string) 
 			expected = (&url.URL{Scheme: "file", Path: expected}).String()
 		}
 		return connection != expected
-	case "DB_PASSWORD":
+	case "DB_TOKEN":
 		return nestedString(values, "server.database.token") != value
 	default:
 		return false

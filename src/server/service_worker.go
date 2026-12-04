@@ -24,7 +24,11 @@ const DEFAULT_STRINGS = {
   dir: 'ltr',
   title: 'Offline',
   heading: 'You are offline',
-  message: 'This page could not be loaded and no cached copy is available. Check your connection and try again.'
+  message: 'This page could not be loaded and no cached copy is available. Check your connection and try again.',
+  unavailable_title: 'Unavailable',
+  unavailable_heading: 'This page could not be loaded',
+  unavailable_message: 'The site did not respond. It may be restarting; this page tries again automatically.',
+  reload: 'Reload'
 };
 
 self.addEventListener('install', event => {
@@ -61,7 +65,7 @@ function escapeHTML(value) {
   })[character]);
 }
 
-async function offlineFallbackResponse() {
+async function offlineFallbackResponse(url) {
   let strings = DEFAULT_STRINGS;
   try {
     const cache = await caches.open(STRINGS_CACHE);
@@ -70,15 +74,30 @@ async function offlineFallbackResponse() {
   } catch (_) {
     strings = DEFAULT_STRINGS;
   }
+  const offline = self.navigator.onLine === false;
+  const title = offline ? strings.title : strings.unavailable_title;
+  const heading = offline ? strings.heading : strings.unavailable_heading;
+  const message = offline ? strings.message : strings.unavailable_message;
+  const target = url ? url.pathname + url.search : '/';
   const html = '<!doctype html><html lang="' + escapeHTML(strings.lang) + '" dir="' + escapeHTML(strings.dir) + '">' +
-    '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
-    escapeHTML(strings.title) + '</title></head><body><main><h1>' + escapeHTML(strings.heading) + '</h1><p>' +
-    escapeHTML(strings.message) + '</p></main></body></html>';
+    '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<meta name="color-scheme" content="dark light"><meta http-equiv="refresh" content="10"><title>' +
+    escapeHTML(title) + '</title></head><body><main><h1>' + escapeHTML(heading) + '</h1><p>' +
+    escapeHTML(message) + '</p><p><a href="' + escapeHTML(target) + '">' +
+    escapeHTML(strings.reload) + '</a></p></main></body></html>';
   return new Response(html, {
     status: 503,
     statusText: 'Service Unavailable',
     headers: { 'Content-Type': 'text/html; charset=utf-8' }
   });
+}
+
+async function fetchNavigation(request) {
+  try {
+    return await withTimeout(fetch(request), NAV_TIMEOUT_MS);
+  } catch (_) {
+    return withTimeout(fetch(request), NAV_TIMEOUT_MS);
+  }
 }
 
 self.addEventListener('fetch', event => {
@@ -91,7 +110,7 @@ self.addEventListener('fetch', event => {
 
   if (request.mode === 'navigate') {
     event.respondWith(
-      withTimeout(fetch(request), NAV_TIMEOUT_MS)
+      fetchNavigation(request)
         .then(response => {
           if (response.redirected) throw new Error('navigation redirected');
           if (response.ok && !response.redirected && response.headers.get('X-Offline-Cache') === 'public') {
@@ -109,7 +128,7 @@ self.addEventListener('fetch', event => {
           } catch (_) {
             // A cache failure must still lead to the synthesized offline response.
           }
-          return offlineFallbackResponse();
+          return offlineFallbackResponse(url);
         })
     );
     return;

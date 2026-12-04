@@ -595,7 +595,11 @@
   "offline": {
     "title": "Offline — Timezones API",
     "heading": "Sie sind offline",
-    "message": "Diese Seite konnte nicht geladen werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut."
+    "message": "Diese Seite konnte nicht geladen werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+    "unavailable_title": "Nicht verfügbar — Timezones API",
+    "unavailable_heading": "Diese Seite konnte nicht geladen werden",
+    "unavailable_message": "Die Website hat nicht geantwortet. Vielleicht wird sie neu gestartet; diese Seite versucht es automatisch erneut.",
+    "reload": "Erneut laden"
   },
   "pwa": {
     "update_available": "Eine neue Version ist verfügbar.",

@@ -97,7 +97,7 @@ document.addEventListener('click', async (event) => {
     originals.push([button, button.textContent]);
     button.textContent = `✓ ${button.dataset.copiedLabel || 'Copied!'}`;
   }
-  button.classList.add('copied');
+  button.classList.add('is-copied');
 
   const tokenValue = button.closest('[data-owner-token]') || button.previousElementSibling;
   const ownerToken = tokenValue?.dataset.ownerTokenKind === 'primary' ? tokenValue.dataset.ownerToken : '';
@@ -111,7 +111,7 @@ document.addEventListener('click', async (event) => {
 
   window.setTimeout(() => {
     originals.forEach(([element, original]) => { element.textContent = original; });
-    button.classList.remove('copied');
+    button.classList.remove('is-copied');
   }, 2000);
 });
 
@@ -162,6 +162,10 @@ async function cacheOfflineStrings() {
     title: readMeta('offline-title'),
     heading: readMeta('offline-heading'),
     message: readMeta('offline-message'),
+    unavailable_title: readMeta('offline-unavailable-title'),
+    unavailable_heading: readMeta('offline-unavailable-heading'),
+    unavailable_message: readMeta('offline-unavailable-message'),
+    reload: readMeta('offline-reload'),
   };
   try {
     const cache = await caches.open(cacheName);

@@ -595,7 +595,11 @@
   "offline": {
     "title": "Hors ligne — Timezones API",
     "heading": "Vous êtes hors ligne",
-    "message": "Cette page n’a pas pu être chargée. Vérifiez votre connexion et réessayez."
+    "message": "Cette page n’a pas pu être chargée. Vérifiez votre connexion et réessayez.",
+    "unavailable_title": "Indisponible — Timezones API",
+    "unavailable_heading": "Cette page n’a pas pu être chargée",
+    "unavailable_message": "Le site n’a pas répondu. Il est peut-être en cours de redémarrage ; cette page réessaiera automatiquement.",
+    "reload": "Recharger"
   },
   "pwa": {
     "update_available": "Une nouvelle version est disponible.",

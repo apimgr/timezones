@@ -922,12 +922,19 @@ func TestHandleServiceWorker(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/javascript") {
 		t.Errorf("Content-Type = %q, want application/javascript", ct)
 	}
-	if !strings.Contains(rec.Body.String(), "CACHE_NAME") || !strings.Contains(rec.Body.String(), "request.mode === 'navigate'") || !strings.Contains(rec.Body.String(), "self.clients.claim()") {
-		t.Error("service worker missing cache versioning, offline navigation fallback, or activation handling")
+	for _, required := range []string{
+		"CACHE_NAME", "request.mode === 'navigate'", "self.clients.claim()",
+		"async function fetchNavigation(request)", "return withTimeout(fetch(request), NAV_TIMEOUT_MS)",
+		"self.navigator.onLine === false", "http-equiv=\"refresh\" content=\"10\"",
+		"color-scheme", "unavailable_message", "escapeHTML(target)",
+	} {
+		if !strings.Contains(rec.Body.String(), required) {
+			t.Errorf("service worker is missing %q", required)
+		}
 	}
 	mainJS, err := staticFS.ReadFile("static/js/main.js")
-	if err != nil || !strings.Contains(string(mainJS), "navigator.serviceWorker.register(`${mainBaseURL}/sw.js`") {
-		t.Error("web client does not register the service worker")
+	if err != nil || !strings.Contains(string(mainJS), "navigator.serviceWorker.register(`${mainBaseURL}/sw.js`") || !strings.Contains(string(mainJS), "offline-unavailable-message") {
+		t.Error("web client does not register the service worker or cache unavailable-page translations")
 	}
 }
 
