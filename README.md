@@ -36,8 +36,8 @@ docker compose -f docker/docker-compose.yml up -d
 
 The production image listens on port 80 and includes `tor` and `i2pd`. Tor is
 managed automatically when its binary is available. I2P is enabled by default
-in an application container; set `I2P_ENABLED=true|false` or use `--i2p` to
-override the setting. Overlay addresses appear in discovery only when the
+in an application container; set `server.i2p.enabled` or use `--i2p` to
+override the setting. `I2P_ENABLED` seeds the setting on first run. Overlay addresses appear in discovery only when the
 respective `server.tor.expose` or `server.i2p.expose` setting is enabled; the
 same exposure flags control the health response, Help page, and shared footer.
 
@@ -85,17 +85,17 @@ adapters for screen readers; use the TUI or CLI for accessible operation.
 
 ## Configuration
 
-The server generates `server.yml` on first start and reads area settings from
-`yaml.d/` and credentials from `secrets.yml`. It watches those files for
-changes. Use `CONFIG_DIR` or `--config` to choose the configuration directory,
+The server generates `server.yml` on first start, reads optional overrides
+from `server.d/`, and reads credentials from `secrets.yml`. It watches those
+files for changes. Use `CONFIG_DIR` or `--config` to choose the configuration directory,
 `DATA_DIR` or `--data` for application data, `PORT` or `--port` for the HTTP
 port, and `LISTEN` or `--address` for the listener address. With no port set,
 the server chooses an unused port on a host and uses port 80 in an application
 container.
 
-Operator branding content is stored separately in `yaml.d/branding.yml`. It
-supports localized About and Privacy extensions, Terms overrides, a shared
-header fragment, and a sanitized footer branding block. See the
+Operator branding content can be set in `server.yml` or any `server.d/`
+drop-in. It supports localized About and Privacy extensions, Terms overrides,
+a shared header fragment, and a sanitized footer branding block. See the
 [configuration reference](docs/configuration.md) for formats and placement.
 
 The CLI profile is `cli.yml` in the user configuration directory. Set the

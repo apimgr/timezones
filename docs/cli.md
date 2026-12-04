@@ -88,9 +88,8 @@ systems.
 The server binary accepts `--status` to query health and print Tor/I2P
 lifecycle values. Tor starts when its binary is found. I2P defaults to enabled
 inside an application container and disabled elsewhere; use `--i2p` or
-`--i2p=false` to override that default. `I2P_ENABLED=true|false` and
-`server.i2p.enabled` provide the equivalent environment and configuration
-controls. The server's help output lists these options.
+`--i2p=false` to override that default. `I2P_ENABLED=true|false` seeds `server.i2p.enabled` on first run; the
+configuration setting controls later starts. The server's help output lists these options.
 
 ## Server maintenance
 

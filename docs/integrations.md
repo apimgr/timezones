@@ -5,8 +5,8 @@ The application has no third-party identity-provider or federation dependency. I
 Tor starts automatically when its binary is found; there is no enable switch.
 Its binary path and operational settings are under `server.tor.*`. I2P is
 disabled by default outside application containers and enabled by default
-inside them. Set `server.i2p.enabled`, `I2P_ENABLED`, or `--i2p[=true|false]`
-to control it. Its provider settings are under `server.i2p.*`. The Tor `.onion`
+inside them. Set `server.i2p.enabled` or use `--i2p[=true|false]` to control it.
+`I2P_ENABLED` seeds the setting on first run. Its provider settings are under `server.i2p.*`. The Tor `.onion`
 and I2P `.b32.i2p` services use HTTP as required by their overlay protocols;
 they do not use TLS or HTTPS redirects.
 

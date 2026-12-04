@@ -4,23 +4,30 @@ This reference lists the current defaults from the server configuration
 loader and CLI profile initializer. A value shown as `{}` is an empty mapping;
 `[]` is an empty list. Values supplied at runtime or generated from the
 deployment are marked as dynamic. Server configuration changes are read from
-`server.yml`, sorted `yaml.d/*.yml` drop-ins, `secrets.yml`, and configuration
+`server.yml`, sorted `server.d/*.yml` drop-ins, `secrets.yml`, and configuration
 assets; the loader watches these inputs and reloads settings. The listener,
 database, TLS, daemon, and Tor settings identified by AI.md as restart-required
 take effect after restart.
 
 ## Server files and precedence
 
-The configuration directory contains `server.yml` for node-local listener,
-identity, database, cache, and TLS settings; `yaml.d/{area}.yml` files for
-area settings; and `secrets.yml` for credentials. Drop-ins are merged in
-filename order, then secrets are merged. The loader applies built-in defaults
-for omitted settings. Environment variables only override the settings and
-phases listed below; they are not a general `PROJECT_SECTION_KEY` override
-mechanism. Invalid values are warned about and replaced with their defaults;
-unparseable files are ignored while their last good copy remains active.
-String values also support environment interpolation as `${NAME}` or
-`${NAME:-fallback}`; an unset variable without a fallback expands to empty.
+The configuration directory contains three layers: `server.yml` is the base,
+`server.d/*.yml` are optional overrides loaded in byte-wise filename order,
+and `secrets.yml` contains credentials. Each layer overrides earlier values
+key by key. Missing, `null`, empty, or invalid values fall through to the
+next lower layer; invalid values produce one warning. The server does not
+split or move ordinary settings between files. Credentials found in an
+ordinary config file are moved to `secrets.yml` at startup.
+
+The old `yaml.d/` directory is renamed to `server.d/` when the latter does not
+exist. If both directories exist, `server.d/` wins and `yaml.d/` is ignored
+with one warning. A read-only config directory keeps the old directory and
+reads it as the drop-in directory.
+
+The precedence from lowest to highest is: built-in defaults, `server.yml`,
+`server.d/` drop-ins, `secrets.yml`, every-start environment variables, and
+command-line flags. An unset or invalid value in a higher layer leaves the
+lower layer's value active. The server never creates files in `server.d/`.
 
 ## Server default inventory
 
@@ -133,9 +140,9 @@ entries use `{cidr, description}` objects.
 | `server.i2p.bootstrap_timeout` | `300` seconds |
 
 I2P's loader default is disabled. At server startup, if no explicit value is
-present in configuration or `I2P_ENABLED`, the application changes that
-default to enabled inside application containers. `--i2p` takes precedence
-over the environment and file setting. Tor has no enable switch: the hidden
+present in configuration, the application changes that default to enabled
+inside application containers. `I2P_ENABLED` seeds the setting on first run;
+`--i2p` applies at every start. Tor has no enable switch: the hidden
 service starts when a Tor binary is found. Both managers start asynchronously;
 their status appears in health responses. Exposure flags control whether the
 addresses appear in autodiscovery, health, Help, and the shared footer.
@@ -200,7 +207,7 @@ when SMTP is configured (address and message); and user-initiated sharing
 | `server.notifications.email.from.name` / `from.email` | `""` / `""` |
 | `server.notifications.email.smtp.tls` | `auto` |
 | `server.pages.contact.captcha_secret_key` | `""` |
-| `server.pages.help.mcp` | Project-specific Markdown for the MCP help page; edit through `yaml.d/pages.yml` |
+| `server.pages.help.mcp` | Project-specific Markdown for the MCP help page; set it in `server.yml` or any `server.d/` drop-in |
 | `server.backup.encryption_password` | `""` (store in `secrets.yml`) |
 | `server.backup.retention.max_backups` | `1` daily full backups |
 | `server.backup.retention.keep_weekly` / `keep_monthly` / `keep_yearly` | `0` each |
@@ -307,9 +314,8 @@ expressions and the `@hourly` / `@every` forms documented in AI.md PART 18.
 | `web.robots.allow` / `deny` | `[/, /api]` / `[/debug]` |
 | `data.cve.api_key` | `""` |
 
-Operator page content belongs in the normal drop-in file
-`yaml.d/branding.yml`, under `server.branding.content`; it is not a generated
-`server.yml` setting. `about`, `privacy`, and `terms` accept `md` (the default),
+Operator page content may be set in `server.yml` or any `server.d/` drop-in
+under `server.branding.content`; the server does not generate a drop-in. `about`, `privacy`, and `terms` accept `md` (the default),
 `html`, or `txt` with either a single body or a language map containing an
 optional `default`. `header` and `footer` accept sanitized HTML only. About and
 Privacy extend their built-in pages, Terms replaces its built-in page, and
@@ -357,30 +363,37 @@ channel setting. `update.check_interval` is always `per_invocation`.
 
 ### Server
 
-| Variable | Effect and scope |
+Every-start variables override file values and are never saved:
+
+| Variable | Effect |
 |---|---|
-| `NO_COLOR` | Disables ANSI color output when set and non-empty. |
-| `TERM` | `TERM=dumb` disables ANSI escapes and selects CLI mode; explicit `--color=yes` can re-enable color sequences. |
-| `DOMAIN` | FQDN override; highest-priority input for hostname resolution. |
-| `PORT` | Listener override on every startup, after `--port` and before the early `server.port` config value. |
-| `LISTEN` | Listener address override on every startup, after `--address` and before the early `server.address` config value. |
-| `MODE` | Overrides `server.mode` on configuration load. |
-| `DEBUG` | Enables the debug flag when truthy; `--debug` takes precedence. It is independent of `MODE`. |
-| `PID_FILE` | PID file path; `--pid` takes precedence, then this variable, then the platform default. |
-| `I2P_ENABLED` | Enables or disables I2P; `--i2p` takes precedence. |
-| `SMTP_HOST` / `SMTP_USERNAME` / `SMTP_PASSWORD` | Overrides corresponding SMTP fields on configuration load. |
-| `SMTP_FROM_NAME` / `SMTP_FROM_EMAIL` | Overrides `server.notifications.email.from.name` / `server.notifications.email.from.email` on configuration load. |
-| `SMTP_TLS` | Overrides `server.notifications.email.smtp.tls` on configuration load. |
-| `SMTP_PORT` | Overrides SMTP port only when it parses as an integer. |
-| `APPLICATION_NAME` / `APPLICATION_TAGLINE` | On first run seed `server.branding.title` / `server.branding.description`. |
-| `DATABASE_URL` / `CACHE_URL` | On first run seed connection URLs if not already configured. Existing saved values win. |
-| `DATABASE_DRIVER` | First-run driver selection when applicable; URL scheme takes precedence when it identifies the driver. |
-| `CONFIG_DIR` / `DATA_DIR` / `CACHE_DIR` / `LOG_DIR` / `BACKUP_DIR` | Override corresponding application directories. |
-| `DATABASE_DIR` | Override the database directory when resolving the database location. |
-| `XDG_CONFIG_HOME` / `XDG_DATA_HOME` / `XDG_CACHE_HOME` | Unix user-directory bases when the corresponding explicit directory is not set. |
-| `APPDATA` / `LOCALAPPDATA` / `PROGRAMDATA` / `USERPROFILE` / `SystemDrive` | Windows application directory bases. |
+| `NO_COLOR` / `TERM` | Control terminal color and terminal-control behavior. |
+| `DOMAIN` | FQDN override for hostname resolution. |
+| `PORT` / `LISTEN` | Listener port/address; command-line flags take precedence. |
+| `MODE` / `DEBUG` | Run mode and debug flag. |
+| `PID_FILE` | PID file path; `--pid` takes precedence. |
+| `TZ` | Time zone used for server time formatting. |
+| `CONFIG_DIR`, `DATA_DIR`, `CACHE_DIR`, `LOG_DIR`, `BACKUP_DIR`, `DATABASE_DIR` | Locate configuration, data, cache, logs, backups, and SQLite files. |
+| `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` | Unix user-directory bases. |
+| `APPDATA`, `LOCALAPPDATA`, `PROGRAMDATA`, `USERPROFILE`, `SystemDrive` | Windows application-directory bases. |
 | `HOSTNAME` | Candidate public host during URL resolution. |
-| `INVOCATION_ID` / `RC_SVCNAME` / `KUBERNETES_SERVICE_HOST` / `container` | Runtime/service/container detection; not application settings. |
+| `INVOCATION_ID`, `RC_SVCNAME`, `KUBERNETES_SERVICE_HOST`, `container` | Runtime, service, and container detection; not application settings. |
+
+These variables are init-only and seed configuration on the first run only:
+
+| Variable | Seeded setting |
+|---|---|
+| `APPLICATION_NAME` / `APPLICATION_TAGLINE` | `server.branding.title` / `server.branding.tagline` |
+| `DATABASE_DRIVER` | `server.database.driver`, unless the URL scheme selects it |
+| `DATABASE_URL` / `CACHE_URL` | `server.database.url` / `server.cache.url`; credential-bearing URLs are stored in `secrets.yml` |
+| `I2P_ENABLED` | `server.i2p.enabled` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_TLS` | Corresponding SMTP settings under `server.notifications.email.smtp` |
+| `SMTP_PASSWORD` | `server.notifications.email.smtp.password` in `secrets.yml` |
+| `SMTP_FROM_NAME` / `SMTP_FROM_EMAIL` | `server.notifications.email.from.name` / `.from.email` |
+
+After the first run, these variables are ignored; change the settings in the
+configuration files. Empty variables do not seed a value. An unset `SMTP_HOST`
+leaves SMTP autodetection enabled.
 
 The container entrypoint defaults these directory variables to
 `CONFIG_DIR=/config/timezones`, `DATA_DIR=/data/timezones`,
@@ -388,8 +401,8 @@ The container entrypoint defaults these directory variables to
 `DATABASE_DIR=/data/db/sqlite`, and `BACKUP_DIR=/data/backups/timezones`.
 Explicit environment values override these defaults.
 
-`PORT`, `LISTEN`, and server options also have command-line equivalents. The
-server does not support a generic environment variable for every YAML leaf.
+The server does not support a generic environment variable for every YAML
+leaf.
 
 ### CLI
 

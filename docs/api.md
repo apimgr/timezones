@@ -90,7 +90,7 @@ About and Terms responses contain `title`, raw `content`, and `format`. The
 content is the request-language source after configured placeholders have been
 replaced; HTML is returned as source and is never returned as rendered page
 markup. Operator content comes from `server.branding.content.about` and
-`server.branding.content.terms` in `yaml.d/branding.yml`. Formats are
+`server.branding.content.terms` in `server.yml` or any `server.d/` drop-in. Formats are
 `markdown`, `html`, or `text`. Without a usable override, About uses the
 project description and Terms uses the built-in terms text; both default to
 `markdown`.

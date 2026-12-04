@@ -17,8 +17,8 @@ docker compose -f docker/docker-compose.yml up -d
 ```
 
 The container starts a managed Tor hidden service when the `tor` binary is
-available. I2P defaults to enabled in application containers. Override it with
-`I2P_ENABLED=true|false` or `--i2p[=true|false]`. Discovery publishes either
+available. I2P defaults to enabled in application containers. Set `server.i2p.enabled` or use `--i2p[=true|false]`;
+`I2P_ENABLED=true|false` seeds the setting on first run. Discovery publishes either
 overlay address only when its `expose` setting is enabled.
 
 ## Binary
