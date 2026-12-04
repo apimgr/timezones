@@ -50,7 +50,7 @@ strings, lists, and mappings fall through to the next lower layer.
 | `server.token`, generated service tokens, and `server.security.encryption_key` | Generate and persist the secret as described in the Secrets File rules |
 | `server.contact.{role}.email` | Apply the role-specific behavior; for example, `general` falls back to the admin address |
 | `server.branding.favicon`, `server.branding.logo`, `server.seo.og_image` | Use the embedded image |
-| `server.branding.content.footer.body` | Disable the custom branding block above the application footer |
+| `server.branding.content.footer.body` | Disable the custom branding block at the top of the application footer |
 | `server.seo.canonical` | Use the request origin |
 | `server.seo.opengraph.site_name` | Use `server.branding.title` |
 | `web.ui.accent` | Use the built-in accent color |
@@ -69,6 +69,16 @@ preserves the file's other content and comments. If the supplying file is
 read-only, the operation reports an error instead of writing to another file.
 
 ## Server default inventory
+
+### Terminal output
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `output.color` | `true` | Allow ANSI color on a capable terminal; `NO_COLOR` and non-TTY output always disable it |
+| `output.emoji` | `true` | Allow decorated console output, including startup-banner icons; disabled for non-TTY output, `NO_COLOR`, and `TERM=dumb` |
+
+`TIMEZONES_OUTPUT_EMOJI` overrides `output.emoji` on every start. The setting
+does not enable decoration in pipes, files, or service-manager logs.
 
 ### Node and logging
 
