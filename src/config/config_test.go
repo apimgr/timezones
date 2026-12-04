@@ -361,6 +361,32 @@ func TestInvalidHigherLayersFallBackToValidLowerLayer(t *testing.T) {
 	}
 }
 
+func TestEmptyValuesFallThroughUnlessTheirDefinitionAssignsMeaning(t *testing.T) {
+	defaults := defaultValues()
+	base := map[string]any{"server": map[string]any{
+		"mode":  "debug",
+		"seo":   map[string]any{"canonical": "https://example.org"},
+		"geoip": map[string]any{"allow_countries": []any{"US"}},
+	}}
+	overlay := map[string]any{"server": map[string]any{
+		"mode":  "",
+		"seo":   map[string]any{"canonical": ""},
+		"geoip": map[string]any{"allow_countries": []any{}},
+	}}
+	origins := map[string]sourceInfo{}
+	values := mergeValues(defaults, base, defaults, "", origins, nil, "server.yml")
+	values = mergeValues(values, overlay, defaults, "", origins, nil, "server.d/20-empty.yml")
+	if got := nestedString(values, "server.mode"); got != "debug" {
+		t.Fatalf("empty mode = %q, want lower layer debug", got)
+	}
+	if got := nestedString(values, "server.seo.canonical"); got != "" {
+		t.Fatalf("empty canonical URL = %q, want explicit empty value", got)
+	}
+	if got := stringSliceAt(values, "server.geoip.allow_countries"); len(got) != 0 {
+		t.Fatalf("empty GeoIP allow list = %v, want an explicit empty list", got)
+	}
+}
+
 func TestNullInsideListResetsContainingSetting(t *testing.T) {
 	defaults := defaultValues()
 	base := cloneMap(defaults)

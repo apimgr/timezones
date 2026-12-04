@@ -39,6 +39,25 @@ naming the file, line, and key, then the next lower layer is used. Invalid
 values in files shadowed by an environment variable or command-line flag are
 not validated until that override is removed.
 
+### Settings where empty has a defined meaning
+
+These settings treat an explicit empty value as a real override. Other empty
+strings, lists, and mappings fall through to the next lower layer.
+
+| Setting | Meaning of an explicit empty value |
+|---|---|
+| `server.token`, generated service tokens, and `server.security.encryption_key` | Generate and persist the secret as described in the Secrets File rules |
+| `server.contact.{role}.email` | Apply the role-specific behavior; for example, `general` falls back to the admin address |
+| `server.branding.favicon`, `server.branding.logo`, `server.seo.og_image` | Use the embedded image |
+| `server.seo.canonical` | Use the request origin |
+| `server.seo.opengraph.site_name` | Use `server.branding.title` |
+| `web.ui.accent` | Use the built-in accent color |
+| `server.ssl.letsencrypt.domains` | Derive domains from the resolved FQDN and `DOMAIN` values |
+| `server.geoip.allow_countries`, `server.geoip.deny_countries` | Apply no country restriction from that list |
+| `server.geoip.presets`, `server.geoip.content_restrictions` | Define no presets or content restrictions |
+| `server.notifications.email.smtp.host` | Autodetect the local SMTP server |
+| `server.update.cli_min_version` | Enforce no minimum CLI version |
+
 The server writes generated changes to the file supplying the effective key;
 when only a built-in default supplies it, the value goes in `server.yml`.
 Credentials always go in `secrets.yml`. A write changes only that key and

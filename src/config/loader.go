@@ -1329,7 +1329,18 @@ func mergeValues(base, overlay, defaults map[string]any, prefix string, origins 
 		if value == nil || containsNullValue(value) {
 			continue
 		}
+		if isEmptyConfigValue(value) && !emptyConfigValueIsMeaningful(path) {
+			continue
+		}
 		if child, ok := value.(map[string]any); ok {
+			if len(child) == 0 {
+				previous := origins[path]
+				result[key] = map[string]any{}
+				stack := append([]sourceValue(nil), previous.stack...)
+				stack = append(stack, sourceValue{file: source, line: lines[path], value: map[string]any{}})
+				origins[path] = sourceInfo{file: source, line: lines[path], stack: stack}
+				continue
+			}
 			baseChild, _ := result[key].(map[string]any)
 			result[key] = mergeValues(baseChild, child, defaults, path, origins, lines, source)
 			continue
@@ -1344,6 +1355,31 @@ func mergeValues(base, overlay, defaults map[string]any, prefix string, origins 
 		origins[path] = sourceInfo{file: source, line: lines[path], stack: stack}
 	}
 	return result
+}
+
+func isEmptyConfigValue(value any) bool {
+	switch typed := value.(type) {
+	case string:
+		return typed == ""
+	case []any:
+		return len(typed) == 0
+	case map[string]any:
+		return len(typed) == 0
+	default:
+		return false
+	}
+}
+
+func emptyConfigValueIsMeaningful(path string) bool {
+	if isSecretPath(path, "") || strings.HasPrefix(path, "server.contact.") && strings.HasSuffix(path, ".email") {
+		return true
+	}
+	switch path {
+	case "server.branding.favicon", "server.branding.logo", "server.geoip.allow_countries", "server.geoip.content_restrictions", "server.geoip.deny_countries", "server.geoip.presets", "server.notifications.email.smtp.host", "server.seo.canonical", "server.seo.og_image", "server.seo.opengraph.site_name", "server.ssl.letsencrypt.domains", "server.tor.contact_email", "server.update.cli_min_version", "web.ui.accent":
+		return true
+	default:
+		return false
+	}
 }
 
 func containsNullValue(value any) bool {
