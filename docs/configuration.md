@@ -429,6 +429,11 @@ These variables are init-only and seed configuration on the first run only:
 | `SMTP_PASSWORD` | `server.notifications.email.smtp.password` in `secrets.yml` |
 | `SMTP_FROM_NAME` / `SMTP_FROM_EMAIL` | `server.notifications.email.from.name` / `.from.email` |
 
+`DATABASE_URL` takes precedence over all `DB_*` variables and causes one
+warning naming the ignored variables. `DB_TYPE` and `DB_HOST` can select
+SQLite or remote libSQL on first run; `DB_PASSWORD` seeds the libSQL token in
+`secrets.yml`. These database variables are ignored after first run.
+
 After the first run, these variables are ignored; change the settings in the
 configuration files. Empty variables do not seed a value. An unset `SMTP_HOST`
 leaves SMTP autodetection enabled.

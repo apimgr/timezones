@@ -1,6 +1,6 @@
 # Integrations and discovery
 
-The application has no third-party identity-provider or federation dependency. Its MCP endpoint uses the server's owner and linked Bearer tokens. When a Tor binary is available, the server starts its own managed Tor hidden service. I2P uses a managed `i2pd` process when its binary is available and otherwise connects to the configured SAM bridge. Both use separate loopback backends, are stopped with the server, and report lifecycle state through health. `/api/autodiscover` includes an overlay address only when its corresponding `expose` setting is enabled.
+The application has no third-party identity-provider or federation dependency. Its MCP endpoint requires a Bearer token: the Server Admin token can reach both operator-only and general tools, while owner and linked tokens are limited to the operations allowed by their token. When a Tor binary is available, the server starts its own managed Tor hidden service. I2P uses a managed `i2pd` process when its binary is available and otherwise connects to the configured SAM bridge. Both use separate loopback backends, are stopped with the server, and report lifecycle state through health. `/api/autodiscover` includes an overlay address only when its corresponding `expose` setting is enabled.
 
 Tor starts automatically when its binary is found; there is no enable switch.
 Its binary path and operational settings are under `server.tor.*`. I2P is
