@@ -46,6 +46,7 @@ strings, lists, and mappings fall through to the next lower layer.
 
 | Setting | Meaning of an explicit empty value |
 |---|---|
+| `server.port` | Select an unused port at startup (or port `80` in an application container) |
 | `server.token`, generated service tokens, and `server.security.encryption_key` | Generate and persist the secret as described in the Secrets File rules |
 | `server.contact.{role}.email` | Apply the role-specific behavior; for example, `general` falls back to the admin address |
 | `server.branding.favicon`, `server.branding.logo`, `server.seo.og_image` | Use the embedded image |
@@ -57,6 +58,8 @@ strings, lists, and mappings fall through to the next lower layer.
 | `server.geoip.presets`, `server.geoip.content_restrictions` | Define no presets or content restrictions |
 | `server.notifications.email.smtp.host` | Autodetect the local SMTP server |
 | `server.update.cli_min_version` | Enforce no minimum CLI version |
+| `server.logs.audit.group` | Do not assign a separate group to `audit.log` (system mode only) |
+| `server.tor.binary`, `server.i2p.binary` | Autodetect `tor` or `i2pd` on `PATH` |
 
 The server writes generated changes to the file supplying the effective key;
 when only a built-in default supplies it, the value goes in `server.yml`.
