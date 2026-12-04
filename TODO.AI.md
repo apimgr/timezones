@@ -1,4 +1,4 @@
-# AI.md configuration and runtime follow-up
+# AI.md implementation follow-up
 
 ## P1 — Remaining specification requirements
 
@@ -10,6 +10,7 @@
 6. Make a rejected database URL or incomplete `DB_*` connection start in database maintenance mode with the health endpoint available. The current server startup returns an initialization error when `database.Open` fails.
 7. Implement the remote libSQL local SQLite mirror, journaled degraded writes, conflict-safe replay, full resynchronization, secret handling, and database fallback health reporting. The current database package has no mirror or replay subsystem.
 8. Move the server-rendered page templates to the required base/public/account/admin layouts and shared partials, and render the homepage from the homepage data contract using catalog components. The app currently uses a single conditional `base.html` and project-specific home markup.
-9. Reconcile all template classes with the CSS component catalog and implement its CSS lint/conformance gate. The shared header is now one-row and its preferences link is icon-only; the cookie banner still lacks the required banner-dock, manage-preferences control, and granular preferences dialog.
+9. Reconcile all template classes with the CSS component catalog and implement its CSS lint/conformance gate. Navigation now uses `.nav-link` with `aria-current` and the URL-list classes have component rules. The shared header is one-row, has an icon-only preferences link, and omits its theme form on Preferences; the cookie banner still lacks the required banner-dock, manage-preferences control, and granular preferences dialog.
 10. Complete service-worker public-page variant caching and invalidation, including server response headers and page-to-worker variant messages. Navigation retry and translated offline/unavailable fallbacks are implemented; cached page variants remain URL-keyed.
 11. Implement the new secrets classification and synchronization behavior for clustered deployments, including encrypted replica handling and failover rules.
+12. Resolve the existing repository-wide `golangci-lint` findings. The full run reports 65 findings across existing files; the current diff passes `golangci-lint run --new-from-rev=HEAD` with zero findings.

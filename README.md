@@ -104,6 +104,11 @@ environment inputs, and flags, see the [configuration reference](docs/configurat
 `server.mode` defaults to `production`; an empty `server.port` is selected at
 startup (an unused host port, or port 80 in an application container).
 
+For a remote libSQL connection on first run, set `DB_TYPE=libsql`, `DB_HOST`,
+and `DB_TOKEN`; the token is stored in `secrets.yml`. `DB_PASSWORD` is not a
+supported database setting. The service worker retries a failed page request
+once, then shows an offline or unavailable page that refreshes automatically.
+
 ## API
 
 The versioned REST API is rooted at `/api/v1`. Public timezone reads do not
