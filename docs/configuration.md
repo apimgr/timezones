@@ -362,7 +362,7 @@ whitespace-only Footer body suppresses the branding block.
 `timezones-cli` creates `cli.yml` under the user configuration directory.
 An explicitly selected `--config` path is used instead. Empty server fields
 such as `server.primary` remain empty unless provided by a profile, environment,
-flag, or release build.
+or flag.
 
 | Setting | Default |
 |---|---|
@@ -419,7 +419,10 @@ These variables are init-only and seed configuration on the first run only:
 | Variable | Seeded setting |
 |---|---|
 | `APPLICATION_NAME` / `APPLICATION_TAGLINE` | `server.branding.title` / `server.branding.tagline` |
-| `DATABASE_DRIVER` | `server.database.driver`, unless the URL scheme selects it |
+| `DB_TYPE` / `DATABASE_DRIVER` | `server.database.driver`; `DB_TYPE` wins and `DATABASE_DRIVER` is a deprecated alias |
+| `DB_HOST` | `server.database.url` for a SQLite file path or a libSQL host |
+| `DB_PASSWORD` | `server.database.token` in `secrets.yml` for libSQL |
+| `DB_PORT`, `DB_NAME`, `DB_USER` | Separate database fields; ignored with a warning for this project's SQLite and libSQL drivers |
 | `DATABASE_URL` / `CACHE_URL` | `server.database.url` / `server.cache.url`; credential-bearing URLs are stored in `secrets.yml` |
 | `I2P_ENABLED` | `server.i2p.enabled` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_TLS` | Corresponding SMTP settings under `server.notifications.email.smtp` |
@@ -485,7 +488,7 @@ Explicitly read variables are:
 | `--daemon` | Detach from the terminal where supported |
 | `--debug` | Enable debug mode |
 | `--i2p[=BOOL]` | Override whether to start I2P; default is on in an application container when not explicitly configured |
-| `--color {auto\|yes\|no}` | Select output color behavior; default is automatic and respects `NO_COLOR` |
+| `--color {auto\|on\|off}` | Select output color behavior; accepts any documented truthy or falsey value and never overrides `NO_COLOR` |
 | `--lang CODE` | Select output language; default is automatic from `LANG` |
 | `--service {--install,--uninstall,--disable,start,stop,restart,reload,--help}` | Service manager operation |
 | `--maintenance {backup,restore,update,mode,setup,pgp,security,secret,token,data,compliance,scheduler,email,tor,--help} [value/action]` | Run an operator maintenance command; see `timezones --maintenance --help` for subcommands |
@@ -506,7 +509,7 @@ binary's `--help` output for the complete top-level flag summary.
 | `--token` / `--token-file` | Token value or token file |
 | `--lang` | Output language |
 | `--output {table,json,plain}` | Output encoding |
-| `--color {auto,yes,no}` | Color selection |
+| `--color {auto,on,off}` | Color selection; any documented truthy or falsey value is accepted |
 | `--limit` | Maximum result count |
 | `--debug` | Enable client debug output |
 | `--shell completions [SHELL]` | Print completion script to stdout; auto-detects from `$SHELL` when omitted |

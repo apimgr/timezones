@@ -9,9 +9,9 @@ configured interactive display.
 
 The client reads its `cli.yml` profile from the platform's user configuration
 directory. Select another profile with `--config`. The server URL can be set in
-the profile, with `TIMEZONES_SERVER_PRIMARY`, or with `--server`. The built-in
-official server URL is the final fallback when one is configured into the
-release.
+the profile, with `TIMEZONES_SERVER_PRIMARY`, or with `--server`. If none is
+configured, interactive use prompts for a URL and noninteractive use reports
+setup instructions.
 
 Supply an API token using `--token`, `--token-file`, `TIMEZONES_TOKEN`,
 `TIMEZONES_AUTH_TOKEN`, or the profile's `auth.token` / `auth.token_file`
@@ -60,8 +60,10 @@ For a local server started on port 8080, use `http://127.0.0.1:8080` as the
 | `token revoke ID\|primary [--confirm TEXT]` | Revoke a linked token or confirmed primary token |
 
 Use `--output table`, `json`, or `plain` to select the output format.
-`--lang` selects a supported language. `--color auto|yes|no` controls
-color output. `--limit` controls the result count for list and search commands.
+`--lang` selects a supported language. `--color auto|on|off` controls
+color output and accepts any documented truthy or falsey value. A non-empty
+`NO_COLOR` always disables color and emojis. `--limit` controls the result
+count for list and search commands.
 
 ```sh
 timezones-cli --server https://YOUR_SERVER search --output json 'America/New_York'
