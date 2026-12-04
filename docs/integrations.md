@@ -75,4 +75,4 @@ The dataset and static web assets are embedded in the server binary. CORS
 origins default to `*`; see [configuration](configuration.md) for the CORS
 settings.
 
-The browser interface is installable as a PWA through its web manifest. Its service worker caches the application shell and falls back to the cached homepage for offline navigation; API data still requires a network connection.
+The browser interface is installable as a PWA through its web manifest. Its service worker keeps network-first navigation and stores only public pages under a key for the page's theme, language, and consent variant. API data still requires a network connection. The generated `/static/css/runtime.css` stylesheet reflects the configured toast durations and optional accessible accent colors; its ETag changes when those inputs change.

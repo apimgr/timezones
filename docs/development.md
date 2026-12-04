@@ -17,6 +17,12 @@ make release
 
 `./tests/incus.sh [systemd|openrc|all]` runs the full application lifecycle in disposable Incus containers: Debian/Trixie with systemd and Alpine 3.24 with OpenRC. The default `all` mode runs both sequentially. It needs an initialized Incus host with the `images:` remote and network access for guest package installation; it also invokes `make build`, so Docker is required. `INCUS_CPUS`, `INCUS_MEM`, and `INCUS_CPU_PRIORITY` set container resource limits. `INCUS_OP_TIMEOUT`, `INCUS_INSTALL_TIMEOUT`, and `INCUS_RUN_TIMEOUT` set command, package-install, and full-run ceilings; `DOCKER_TIMEOUT` bounds `make build`. `REQUIRE_OVERLAY=1` makes the run require Tor and I2P checks, with `TOR_WAIT` and `I2P_WAIT` controlling their startup ceilings.
 
-The server implementation is under `src/server/`; templates and static assets are embedded from `src/server/templates/` and `src/server/static/`. Timezone lookup logic lives in `src/timezones/`, and the dataset is in `src/data/`.
+The server implementation is under `src/server/`; templates and static assets are embedded from `src/server/template/` and `src/server/static/`. Timezone lookup logic lives in `src/timezones/`, and the dataset is in `src/data/`.
 
 When changing routes or user-facing behavior, update the README, this documentation set, and the relevant server-rendered pages together. Do not include credentials or private keys in changes.
+# Frontend CSS conformance
+
+The server package includes a pure-Go CSS parser and template-class conformance
+test. It checks the embedded project stylesheets and ensures classes rendered
+by templates have a matching project stylesheet selector. Run the normal
+server test gate when changing templates or CSS.

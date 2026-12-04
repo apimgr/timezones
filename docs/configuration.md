@@ -50,6 +50,7 @@ strings, lists, and mappings fall through to the next lower layer.
 | `server.token`, generated service tokens, and `server.security.encryption_key` | Generate and persist the secret as described in the Secrets File rules |
 | `server.contact.{role}.email` | Apply the role-specific behavior; for example, `general` falls back to the admin address |
 | `server.branding.favicon`, `server.branding.logo`, `server.seo.og_image` | Use the embedded image |
+| `server.branding.content.footer.body` | Disable the custom branding block above the application footer |
 | `server.seo.canonical` | Use the request origin |
 | `server.seo.opengraph.site_name` | Use `server.branding.title` |
 | `web.ui.accent` | Use the built-in accent color |
