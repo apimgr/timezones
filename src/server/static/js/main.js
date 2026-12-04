@@ -186,6 +186,15 @@ function reloadOnce() {
   window.location.reload();
 }
 
+document.querySelectorAll('[data-js-cookie-preferences]').forEach(link => {
+  link.addEventListener('click', event => {
+    const dialog = document.getElementById('cookie-preferences-modal');
+    if (!dialog || typeof dialog.showModal !== 'function') return;
+    event.preventDefault();
+    dialog.showModal();
+  });
+});
+
 function applyServiceWorkerUpdate(registration) {
   updateAccepted = true;
   if (!registration.waiting) {
@@ -196,37 +205,48 @@ function applyServiceWorkerUpdate(registration) {
   window.setTimeout(reloadOnce, 5000);
 }
 
-async function showUpdateNotification(registration) {
-  if (document.getElementById('update-banner')) return;
-  await window.TimezonesLocaleReady;
-  const translate = (key) => window.timezonesTranslate?.(key) || key;
-  const banner = document.createElement('section');
-  banner.id = 'update-banner';
-  banner.className = 'update-banner';
-  banner.setAttribute('role', 'status');
-  banner.setAttribute('aria-live', 'polite');
-
-  const message = document.createElement('p');
-  message.textContent = translate('pwa.update_available');
+function showUpdateNotification(registration) {
+  const installed = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  if (!installed) {
+    registration.waiting?.postMessage({ type: 'SKIP_WAITING' });
+    return;
+  }
+  const dock = document.getElementById('banner-dock');
+  if (!dock || dock.querySelector('[data-update-banner]')) return;
+  const banner = document.createElement('div');
+  banner.className = 'site-banner site-banner-info';
+  banner.setAttribute('data-update-banner', '');
+  const label = document.createElement('span');
+  label.className = 'site-banner-text';
+  label.textContent = dock.dataset.updateAvailable;
   const updateButton = document.createElement('button');
-  updateButton.className = 'btn btn-primary';
+  updateButton.className = 'btn btn-primary btn-sm';
   updateButton.type = 'button';
-  updateButton.textContent = translate('pwa.update_now');
+  updateButton.textContent = dock.dataset.updateNow;
   updateButton.addEventListener('click', () => applyServiceWorkerUpdate(registration));
   const laterButton = document.createElement('button');
-  laterButton.className = 'btn btn-secondary';
+  laterButton.className = 'btn btn-secondary btn-sm';
   laterButton.type = 'button';
-  laterButton.textContent = translate('pwa.later');
+  laterButton.textContent = dock.dataset.updateLater;
   laterButton.addEventListener('click', () => banner.remove());
-  banner.append(message, updateButton, laterButton);
-  document.body.append(banner);
+  banner.append(label, updateButton, laterButton);
+  dock.appendChild(banner);
 }
 
 if ('serviceWorker' in navigator) {
   cacheOfflineStrings();
+  const offlineVariant = document.querySelector('meta[name="offline-variant"]')?.content;
+  const notifyOfflineVariant = () => {
+    if (offlineVariant && navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage({ type: 'OFFLINE_VARIANT', variant: offlineVariant });
+    }
+  };
+  notifyOfflineVariant();
+  navigator.serviceWorker.addEventListener('controllerchange', notifyOfflineVariant);
   window.addEventListener('load', async () => {
     try {
       const registration = await navigator.serviceWorker.register(`${mainBaseURL}/sw.js`, { scope: `${mainBaseURL}/` });
+      notifyOfflineVariant();
       registration.addEventListener('updatefound', () => {
         const worker = registration.installing;
         worker?.addEventListener('statechange', () => {

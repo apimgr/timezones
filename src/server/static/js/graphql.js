@@ -7,7 +7,7 @@ if (runGraphQLButton && graphQLQuery && graphQLResult) {
     runGraphQLButton.disabled = true;
     graphQLResult.textContent = 'Loading…';
     try {
-      const endpoint = document.querySelector('.graphql-explorer')?.dataset.endpoint;
+      const endpoint = document.querySelector('[data-js-graphql]')?.dataset.endpoint;
       if (!endpoint) throw new Error('GraphQL endpoint is unavailable');
       const response = await fetch(endpoint, {
         method: 'POST',

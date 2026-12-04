@@ -40,14 +40,24 @@ type Pool struct {
 // Options contains normalized settings. InitialSecrets are legacy file values imported before random defaults are generated.
 type Options struct {
 	Driver, URL, Path, Token string
+	DBDir                    string
 	Pool                     Pool
 	InitialSecrets           []Secret
+	MirrorPath               string
+	MirrorKey                []byte
+	MirrorSyncInterval       time.Duration
+	MirrorMaxAge             time.Duration
+	MirrorOnDegraded         func(error)
+	MirrorOnRecovered        func(int)
+	MirrorOnConflict         func(MirrorConflict)
 }
 
 // Store keeps the write and read handles private so callers cannot route writes to readers.
 type Store struct {
 	writeDB, readDB    *sql.DB
 	driver, path       string
+	mirror             *MirrorEngine
+	mirrorCancel       context.CancelFunc
 	usageMu            sync.Mutex
 	tokenUsage         map[string]tokenUsageUpdate
 	usageStop          chan struct{}
@@ -166,48 +176,63 @@ func Open(ctx context.Context, opts Options) (*Store, error) {
 			return nil, fmt.Errorf("open libsql database: %w", err)
 		}
 		configure(db, pool)
-		if err = ping(ctx, db); err != nil {
-			db.Close()
-			return nil, err
-		}
 		s := &Store{writeDB: db, readDB: db, driver: driver}
+		if err = ping(ctx, db); err != nil {
+			if !isMirrorConnectionError(err) {
+				_ = db.Close()
+				return nil, err
+			}
+			if mirrorErr := s.openMirror(ctx, opts, true); mirrorErr != nil {
+				_ = db.Close()
+				return nil, fmt.Errorf("open local database mirror during remote outage: %w", mirrorErr)
+			}
+			s.startMirror()
+			s.startUsageFlusher()
+			return s, nil
+		}
 		if err = s.EnsureSchema(ctx); err != nil {
-			db.Close()
+			_ = db.Close()
 			return nil, err
 		}
 		if err = s.InitializeSecrets(ctx, opts.InitialSecrets...); err != nil {
-			db.Close()
+			_ = db.Close()
 			return nil, err
 		}
 		if err = s.RefreshRequestMetrics(ctx); err != nil {
-			db.Close()
+			_ = db.Close()
 			return nil, err
 		}
+		if mirrorErr := s.openMirror(ctx, opts, false); mirrorErr != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("open local database mirror: %w", mirrorErr)
+		}
+		s.startMirror()
 		s.startUsageFlusher()
 		return s, nil
 	}
 	if driver != "sqlite" {
 		return nil, fmt.Errorf("unsupported database driver %q", opts.Driver)
 	}
-	path := opts.Path
-	if path == "" {
-		path = opts.URL
+	rawPath := opts.Path
+	if rawPath == "" {
+		rawPath = opts.URL
 	}
-	if path == "" {
+	if rawPath == "" {
 		return nil, errors.New("sqlite database path is required")
 	}
-	if strings.HasPrefix(path, "file:") {
-		path = strings.TrimPrefix(path, "file:")
-		if i := strings.IndexByte(path, '?'); i >= 0 {
-			path = path[:i]
-		}
-	}
-	abs, err := filepath.Abs(path)
+	abs, err := ResolveSQLitePath(rawPath, opts.DBDir)
 	if err != nil {
 		return nil, err
 	}
+	abs, err = resolveSQLiteTarget(abs)
+	if err != nil {
+		return nil, fmt.Errorf("resolve database path %q: %w", rawPath, err)
+	}
 	if err = os.MkdirAll(filepath.Dir(abs), 0700); err != nil {
-		return nil, fmt.Errorf("create database directory: %w", err)
+		return nil, fmt.Errorf("create database target directory: %w", err)
+	}
+	if err = os.Chmod(filepath.Dir(abs), 0700); err != nil {
+		return nil, fmt.Errorf("set database directory permissions: %w", err)
 	}
 	base := (&url.URL{Scheme: "file", Path: abs}).String() + "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)"
 	w, err := sql.Open("sqlite", base+"&_txlock=immediate")
@@ -248,9 +273,6 @@ func Open(ctx context.Context, opts Options) (*Store, error) {
 		err = s.RefreshRequestMetrics(ctx)
 	}
 	if err == nil {
-		err = os.Chmod(filepath.Dir(abs), 0700)
-	}
-	if err == nil {
 		err = os.Chmod(abs, 0600)
 	}
 	if err != nil {
@@ -260,6 +282,60 @@ func Open(ctx context.Context, opts Options) (*Store, error) {
 	}
 	s.startUsageFlusher()
 	return s, nil
+}
+
+func (s *Store) openMirror(ctx context.Context, opts Options, remoteOffline bool) error {
+	mirrorPath, err := resolveMirrorPath(opts)
+	if err != nil {
+		return err
+	}
+	mirror, err := NewMirrorEngine(ctx, MirrorOptions{
+		Remote: s.writeDB, LocalPath: mirrorPath, EncryptionKey: opts.MirrorKey,
+		SyncInterval: opts.MirrorSyncInterval, MaxAge: opts.MirrorMaxAge,
+		OnDegraded: opts.MirrorOnDegraded, OnRecovered: opts.MirrorOnRecovered, OnConflict: opts.MirrorOnConflict,
+	})
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(mirrorPath, 0600); err != nil {
+			_ = mirror.Close()
+		return fmt.Errorf("set database mirror permissions: %w", err)
+	}
+	if remoteOffline {
+		ready := mirror.hasCompleteSnapshot(ctx)
+		var tables []mirrorTable
+		if ready {
+			tables = make([]mirrorTable, 0, len(mirror.tables))
+			for _, expected := range mirror.tables {
+				table, inspectErr := mirror.inspectTable(ctx, mirror.local, expected.name)
+				if inspectErr != nil {
+					ready = false
+					break
+				}
+				tables = append(tables, table)
+			}
+		}
+		if ready {
+			mirror.tables = orderedMirrorTables(tables)
+			if err := mirror.ensureLocalTriggers(ctx); err != nil {
+				ready = false
+			}
+		}
+		if ready {
+			mirror.setStatus(MirrorDegraded)
+		} else {
+			mirror.tables = nil
+			mirror.setStatus(MirrorMaintenance)
+		}
+	}
+	s.mirror = mirror
+	return nil
+}
+
+func (s *Store) startMirror() {
+	mirrorCtx, cancelMirror := context.WithCancel(context.Background())
+	s.mirrorCancel = cancelMirror
+	s.mirror.Start(mirrorCtx)
 }
 func normalizeDriver(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
@@ -271,6 +347,128 @@ func normalizeDriver(s string) string {
 		return strings.ToLower(s)
 	}
 }
+
+func resolveMirrorPath(opts Options) (string, error) {
+	path := opts.MirrorPath
+	if path == "" {
+		if opts.DBDir == "" {
+			return "", errors.New("remote database mirror path or database directory is required")
+		}
+		path = filepath.Join(opts.DBDir, "cache.db")
+	}
+	abs, err := ResolveSQLitePath(path, opts.DBDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve database mirror path: %w", err)
+	}
+	abs, err = resolveSQLiteTarget(abs)
+	if err != nil {
+		return "", fmt.Errorf("resolve database mirror target: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(abs), 0700); err != nil {
+		return "", fmt.Errorf("create database mirror directory: %w", err)
+	}
+	if err := os.Chmod(filepath.Dir(abs), 0700); err != nil {
+		return "", fmt.Errorf("set database mirror directory permissions: %w", err)
+	}
+	return abs, nil
+}
+
+// ResolveSQLitePath converts a SQLite path or file URL into one absolute path.
+// Relative locations are interpreted under dbDir when it is provided.
+func ResolveSQLitePath(raw, dbDir string) (string, error) {
+	if raw == "" {
+		return "", errors.New("sqlite database path is required")
+	}
+	path := raw
+	if strings.HasPrefix(strings.ToLower(raw), "file:") {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return "", fmt.Errorf("invalid SQLite database URL: %w", err)
+		}
+		if !strings.EqualFold(u.Scheme, "file") || u.Host != "" {
+			return "", errors.New("SQLite file URL must not include a host")
+		}
+		if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+			return "", errors.New("SQLite database URL must not include query parameters or a fragment")
+		}
+		path = u.Path
+		if path == "" {
+			return "", errors.New("SQLite file URL has an empty path")
+		}
+	} else if strings.ContainsAny(raw, "?#") {
+		return "", errors.New("SQLite database path must not include query parameters or a fragment")
+	}
+	if !filepath.IsAbs(path) {
+		base := dbDir
+		if base == "" {
+			var err error
+			base, err = os.Getwd()
+			if err != nil {
+				return "", fmt.Errorf("resolve SQLite database directory: %w", err)
+			}
+		}
+		var err error
+		base, err = filepath.Abs(base)
+		if err != nil {
+			return "", err
+		}
+		path = filepath.Join(base, path)
+	}
+	return filepath.Abs(filepath.Clean(path))
+}
+
+// resolveSQLiteTarget follows app-owned path links, including links whose file
+// or directory target has not been created yet.
+func resolveSQLiteTarget(path string) (string, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	for hop := 0; hop < 255; hop++ {
+		volume := filepath.VolumeName(absolute)
+		rest := strings.TrimPrefix(absolute, volume)
+		parts := strings.Split(strings.Trim(rest, string(filepath.Separator)), string(filepath.Separator))
+		current := volume + string(filepath.Separator)
+		restarted := false
+		for i, part := range parts {
+			if part == "" || part == "." {
+				continue
+			}
+			next := filepath.Join(current, part)
+			info, statErr := os.Lstat(next)
+			if errors.Is(statErr, os.ErrNotExist) {
+				for _, suffix := range parts[i+1:] {
+					next = filepath.Join(next, suffix)
+				}
+				return filepath.Clean(next), nil
+			}
+			if statErr != nil {
+				return "", statErr
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				target, readErr := os.Readlink(next)
+				if readErr != nil {
+					return "", readErr
+				}
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(filepath.Dir(next), target)
+				}
+				for _, suffix := range parts[i+1:] {
+					target = filepath.Join(target, suffix)
+				}
+				absolute = filepath.Clean(target)
+				restarted = true
+				break
+			}
+			current = next
+		}
+		if !restarted {
+			return filepath.Clean(current), nil
+		}
+	}
+	return "", fmt.Errorf("too many symbolic links resolving %q", path)
+}
+
 func configure(db *sql.DB, p Pool) {
 	db.SetMaxOpenConns(p.MaxOpen)
 	db.SetMaxIdleConns(p.MaxIdle)
@@ -315,6 +513,9 @@ func (s *Store) ReadWithTimeout(ctx context.Context, timeout time.Duration, fn f
 	}
 	c, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if s.mirror != nil {
+		return s.mirror.Read(c, fn)
+	}
 	return fn(c, s.readDB)
 }
 
@@ -330,6 +531,26 @@ func (s *Store) WriteWithTimeout(ctx context.Context, timeout time.Duration, fn 
 	}
 	c, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if s.mirror != nil {
+		var err error
+		for attempt := 0; attempt < 5; attempt++ {
+			err = s.mirror.Write(c, fn)
+			if !isBusy(err) {
+				return err
+			}
+			wait := time.Duration(25<<attempt)*time.Millisecond + time.Duration(mathrand.IntN(25))*time.Millisecond
+			t := time.NewTimer(wait)
+			select {
+			case <-t.C:
+			case <-c.Done():
+				if !t.Stop() {
+					<-t.C
+				}
+				return c.Err()
+			}
+		}
+		return err
+	}
 	var err error
 	for attempt := 0; attempt < 5; attempt++ {
 		err = s.writeOnce(c, fn)
@@ -349,13 +570,24 @@ func (s *Store) WriteWithTimeout(ctx context.Context, timeout time.Duration, fn 
 	}
 	return err
 }
+
+// MirrorEngine returns the local remote-database mirror, or nil for SQLite primaries.
+func (s *Store) MirrorEngine() *MirrorEngine { return s.mirror }
+
+// MirrorStatus returns the current mirror state, or MirrorOnline for a local primary.
+func (s *Store) MirrorStatus() MirrorStatus {
+	if s.mirror == nil {
+		return MirrorOnline
+	}
+	return s.mirror.Status()
+}
 func (s *Store) writeOnce(ctx context.Context, fn func(*sql.Tx) error) error {
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
+	defer func() { _ = tx.Rollback() }()
 	if err = fn(tx); err != nil {
-		_ = tx.Rollback()
 		return err
 	}
 	return tx.Commit()
@@ -542,6 +774,14 @@ func (s *Store) Close() error {
 			close(s.usageStop)
 		}
 		<-s.usageDone
+	}
+	if s.mirrorCancel != nil {
+		s.mirrorCancel()
+	}
+	if s.mirror != nil {
+		if err := s.mirror.Close(); err != nil {
+			return err
+		}
 	}
 	if s.driver == "sqlite" {
 		_, err := s.writeDB.Exec("PRAGMA wal_checkpoint(TRUNCATE)")

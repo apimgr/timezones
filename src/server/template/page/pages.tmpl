@@ -173,8 +173,8 @@
     <h1 class="page-title">{{.Title}}</h1>
     <p class="page-lead">{{.Description}}</p>
 </header>
-<article class="privacy-policy">
-<section class="section-card privacy-summary" id="summary" aria-labelledby="privacy-summary">
+<article class="stack privacy-policy">
+<section class="section-card stack" id="summary" aria-labelledby="privacy-summary">
     <h2 id="privacy-summary">{{t "privacy.summary"}}</h2>
     <p>{{if .Privacy.Data.StoredOnServer}}{{t "privacy.stored_on_server"}}{{else}}{{t "privacy.not_stored_on_server"}}{{end}}</p>
     {{if .Privacy.Data.Sold}}<p class="alert alert-warning">{{t "privacy.data_sold"}}</p>{{else}}<p>{{t "privacy.data_not_sold"}}</p>{{end}}
@@ -187,6 +187,25 @@
     <h3>{{t "privacy.analytics_cookies"}}</h3>
     {{if .Privacy.Tracking.Enabled}}<p>{{.Privacy.Cookies.Analytics.Description}}</p>{{else}}<p>{{t "privacy.no_analytics"}}</p>{{end}}
     <a class="btn btn-secondary" href="{{path .BaseURL "/server/preferences#privacy"}}">{{t "privacy.manage_preferences"}}</a>
+</section>
+<section class="section-card" id="cookie-preferences" aria-labelledby="cookie-preferences-heading">
+    <h2 id="cookie-preferences-heading">{{t "privacy.consent_heading"}}</h2>
+    <form method="post" action="{{path .BaseURL "/server/consent"}}">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="choice" value="save">
+        <p>{{t "privacy.essential_cookie"}}</p>
+        <div class="form-group">
+            <label for="privacy-consent-preferences">{{t "privacy.preference_cookies"}}</label>
+            <input class="input" id="privacy-consent-preferences" name="consent_preferences" type="checkbox" value="on"{{if .ConsentPreferences}} checked{{end}}>
+            <p class="form-group-help">{{t "privacy.preferences_cookie"}}</p>
+        </div>
+        <div class="form-group">
+            <label for="privacy-consent-analytics">{{t "privacy.analytics_cookies"}}</label>
+            <input class="input" id="privacy-consent-analytics" name="consent_analytics" type="checkbox" value="on"{{if .ConsentAnalytics}} checked{{end}}>
+            <p class="form-group-help">{{t "privacy.analytics_cookie"}}</p>
+        </div>
+        <button class="btn btn-primary" type="submit">{{t "common.save"}}</button>
+    </form>
 </section>
 <section class="section-card" id="data-collection" aria-labelledby="privacy-data-collection">
     <h2 id="privacy-data-collection">{{t "privacy.data_collection"}}</h2><p>{{.Privacy.DataCollection}}</p>
@@ -271,7 +290,7 @@
 {{end}}
 
 {{define "health"}}
-<header class="health-header">
+<header class="page-header">
     <h1 class="page-title">{{.Health.Project.Name}}</h1>
     {{with .Health.Project.Tagline}}<p>{{.}}</p>{{end}}
     {{with .Health.Project.Description}}<p>{{.}}</p>{{end}}
@@ -354,7 +373,7 @@
   <h1 class="page-title">{{.Title}}</h1>
   <p class="page-lead">{{.Description}}</p>
 </header>
-<section class="section-card graphql-explorer" data-endpoint="{{.GraphQLURL}}" aria-labelledby="graphql-query-heading">
+<section class="section-card" data-js-graphql data-endpoint="{{.GraphQLURL}}" aria-labelledby="graphql-query-heading">
   <h2 id="graphql-query-heading">{{t "graphql.query"}}</h2>
   <p>{{.Body}}</p>
   <label for="graphql-query">{{t "graphql.query"}}</label>
@@ -403,17 +422,17 @@
 </header>
 <section class="section-card" aria-labelledby="timezones-search-heading">
     <h2 id="timezones-search-heading">{{t "timezones.search_label"}}</h2>
-    <form class="timezone-search" method="get" action="{{path $.BaseURL "/timezones/search"}}">
+    <form class="form-group" method="get" action="{{path $.BaseURL "/timezones/search"}}">
         <label for="timezone-query">{{t "timezones.search_label"}}</label>
-        <div class="search-controls"><input id="timezone-query" name="q" type="search" maxlength="128" value="{{.SearchQuery}}"><button type="submit">{{t "common.search"}}</button></div>
+        <div class="cluster"><input class="input" id="timezone-query" name="q" type="search" maxlength="128" value="{{.SearchQuery}}"><button class="btn btn-primary" type="submit">{{t "common.search"}}</button></div>
     </form>
     {{if .Pagination.Total}}<p>{{.RecordsLabel}} · {{.PageLabel}}</p>{{else}}<p>{{t "timezones.none"}}</p>{{end}}
 </section>
 <section class="section-card" aria-labelledby="timezones-results-heading">
     <h2 id="timezones-results-heading">{{t "timezones.results"}}</h2>
-    <div class="timezone-results">
+    <div class="grid">
         {{range .Records}}
-        <article class="timezone-result">
+        <article class="section-card stack">
             <h2>{{.Value}}</h2>
             <p>{{.Text}}</p>
             <dl>
@@ -456,7 +475,7 @@
     <h1 class="page-title">{{.ErrorCode}}: {{.Title}}</h1>
     <p class="page-lead">{{t "errors.page_lead"}}</p>
 </header>
-<section class="section-card error-page" aria-labelledby="error-details">
+<section class="section-card" aria-labelledby="error-details">
     <h2 id="error-details">{{t "errors.details"}}</h2>
     <p>{{.ErrorMessage}}</p>
     <p><a href="{{path $.BaseURL "/"}}">{{t "errors.back_home"}}</a></p>
@@ -468,7 +487,7 @@
     <h1 class="page-title">{{t "preferences.title"}}</h1>
     <p class="page-lead">{{t "preferences.description"}}</p>
 </header>
-<form id="preferences-form" class="section-card preferences-form" method="post" action="{{path $.BaseURL "/server/preferences"}}">
+<form id="preferences-form" class="section-card stack" method="post" action="{{path $.BaseURL "/server/preferences"}}">
     <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
     <input type="hidden" name="consent_form" value="1">
     <fieldset>
@@ -530,16 +549,16 @@
 <section class="section-card" aria-labelledby="preferences-sync-export">
     <h2 id="preferences-sync-export">{{t "preferences.sync_export"}}</h2>
     <p>{{t "preferences.sync_url"}}</p>
-    <div class="copy-value select-all" id="preferences-sync-url"><code>{{.Sync.URL}}</code></div>
+    <div class="copy-value" id="preferences-sync-url"><code>{{.Sync.URL}}</code></div>
     <button class="copy-btn" type="button" data-copy="{{.Sync.URL}}" data-copied-label="{{t "common.copied"}}"><span class="copy-icon" aria-hidden="true">⧉</span><span class="copy-text" aria-live="polite">{{t "common.copy"}}</span></button>
     <p>{{t "preferences.sync_code"}}</p>
-    <div class="copy-value select-all" id="preferences-sync-code"><code>{{.Sync.Code}}</code></div>
+    <div class="copy-value" id="preferences-sync-code"><code>{{.Sync.Code}}</code></div>
     <button class="copy-btn" type="button" data-copy="{{.Sync.Code}}" data-copied-label="{{t "common.copied"}}"><span class="copy-icon" aria-hidden="true">⧉</span><span class="copy-text" aria-live="polite">{{t "common.copy"}}</span></button>
 </section>
 <form class="section-card" method="post" action="{{path $.BaseURL "/server/preferences/sync"}}">
     <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
     <label for="preferences-sync-import">{{t "preferences.sync_import"}}</label>
-    <textarea class="form-input" id="preferences-sync-import" name="code" rows="5" maxlength="2048"></textarea>
+    <textarea class="input" id="preferences-sync-import" name="code" rows="5" maxlength="2048"></textarea>
     <button class="btn btn-primary" type="submit">{{t "preferences.sync_import_button"}}</button>
 </form>
 {{end}}
@@ -550,7 +569,7 @@
     <h1 class="page-title">{{t "tokens.title"}}</h1>
     <p class="page-lead">{{t "tokens.description"}}</p>
 </header>
-{{if .NoticeText}}<p class="status status-success" role="status">{{.NoticeText}}</p>{{end}}
+{{if .NoticeText}}<p class="status status-ok" role="status">{{.NoticeText}}</p>{{end}}
 {{if not .StoreAvailable}}
 <section class="section-card" aria-labelledby="token-store-unavailable">
     <h2 id="token-store-unavailable">{{t "tokens.unavailable_title"}}</h2>
@@ -558,7 +577,7 @@
 </section>
 {{else}}
 {{if not .Owner}}
-<div class="token-layout token-layout-anonymous">
+<div class="stack">
     <section class="section-card" aria-labelledby="new-owner-token">
         <h2 id="new-owner-token">{{t "tokens.new_title"}}</h2>
         <p>{{t "tokens.new_description"}}</p>
@@ -574,18 +593,18 @@
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
             <div class="form-group">
                 <label for="restore-primary-token">{{t "tokens.primary_token"}}</label>
-                <input class="form-input" id="restore-primary-token" name="token" type="password" autocomplete="off" required maxlength="36" placeholder="{{t "tokens.paste_hint"}}">
+                <input class="input" id="restore-primary-token" name="token" type="password" autocomplete="off" required maxlength="36" placeholder="{{t "tokens.paste_hint"}}">
             </div>
             <button class="btn btn-primary" type="submit">{{t "tokens.restore"}}</button>
         </form>
     </section>
 </div>
 {{else}}
-<div class="token-layout">
-    <div class="token-layout-primary">
+<div class="stack">
+    <div class="stack">
         <section class="section-card" id="primary" aria-labelledby="primary-token-heading">
             <h2 id="primary-token-heading">{{t "tokens.primary_token"}}</h2>
-            <p><span class="badge badge-success">{{t "tokens.status_active"}}</span></p>
+            <p><span class="badge badge-ok">{{t "tokens.status_active"}}</span></p>
             {{if .Primary.RevealedToken}}
             <div class="copy-value" role="group" aria-label="{{t "tokens.primary_token"}}" data-owner-token-kind="primary" data-owner-token="{{.Primary.RevealedToken}}"><code>{{.Primary.RevealedToken}}</code></div>
             <button class="copy-btn" type="button" data-copy="{{.Primary.RevealedToken}}" data-copied-label="{{t "common.copied"}}"><span class="copy-icon" aria-hidden="true">⧉</span><span class="copy-text" aria-live="polite">{{t "common.copy"}}</span></button>
@@ -599,7 +618,7 @@
             {{end}}
             <p>{{.PrimaryHelp}}</p>
             <button class="btn btn-secondary" type="button" popovertarget="rotate-primary-confirm">{{t "common.rotate"}}</button>
-            <section id="rotate-primary-confirm" class="confirmation-popover" popover aria-labelledby="rotate-primary-warning">
+            <section id="rotate-primary-confirm" class="modal" popover aria-labelledby="rotate-primary-warning">
                 <h3 id="rotate-primary-warning">{{t "tokens.rotate_primary_warning"}}</h3>
                 <p>{{t "tokens.rotate_primary_description"}}</p>
                 <form method="post" action="{{path $.BaseURL "/server/preferences/token/rotate"}}">
@@ -616,12 +635,12 @@
                 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
                 <div class="form-group">
                     <label for="linked-token-name">{{t "tokens.name"}}</label>
-                    <input class="form-input" id="linked-token-name" name="name" type="text" required minlength="1" maxlength="64" autocomplete="off">
-                    <p class="form-help">{{t "tokens.name_help"}}</p>
+                    <input class="input" id="linked-token-name" name="name" type="text" required minlength="1" maxlength="64" autocomplete="off">
+                    <p class="form-group-help">{{t "tokens.name_help"}}</p>
                 </div>
                 <div class="form-group">
                     <label for="linked-token-expires">{{t "tokens.expiry"}}</label>
-                    <select class="form-input" id="linked-token-expires" name="expires">
+                    <select class="input" id="linked-token-expires" name="expires">
                         <option value="never">{{t "tokens.expiry_never"}}</option>
                         <option value="7d">{{t "tokens.expiry_7d"}}</option>
                         <option value="30d">{{t "tokens.expiry_30d"}}</option>
@@ -633,7 +652,7 @@
                 <details class="form-group">
                     <summary>{{t "tokens.custom_expiry"}}</summary>
                     <label for="linked-token-expires-on">{{t "tokens.expires_on"}}</label>
-                    <input class="form-input" id="linked-token-expires-on" name="expires_on" type="date">
+                    <input class="input" id="linked-token-expires-on" name="expires_on" type="date">
                 </details>
                 <button class="btn btn-primary" type="submit">{{t "tokens.create"}}</button>
             </form>
@@ -642,8 +661,8 @@
         <section class="section-card" aria-labelledby="this-browser-heading">
             <h2 id="this-browser-heading">{{t "tokens.this_browser"}}</h2>
             <p>{{t "tokens.browser_saved"}}</p>
-            <button class="btn btn-danger-ghost" type="button" popovertarget="forget-token-confirm">{{t "tokens.forget"}}</button>
-            <section id="forget-token-confirm" class="confirmation-popover" popover aria-labelledby="forget-token-warning">
+            <button class="btn btn-danger" type="button" popovertarget="forget-token-confirm">{{t "tokens.forget"}}</button>
+            <section id="forget-token-confirm" class="modal" popover aria-labelledby="forget-token-warning">
                 <h3 id="forget-token-warning">{{t "tokens.forget_warning_title"}}</h3>
                 <p>{{.ForgetWarningBody}}</p>
                 <form method="post" action="{{path $.BaseURL "/server/preferences/token/forget"}}">
@@ -654,18 +673,18 @@
             </section>
         </section>
 
-        <section class="section-card danger-zone" aria-labelledby="revoke-primary-heading">
+        <section class="section-card" aria-labelledby="revoke-primary-heading">
             <h2 id="revoke-primary-heading">{{t "tokens.revoke_primary"}}</h2>
             <p>{{.RevokePrimaryCounts}}</p>
             <button class="btn btn-danger" type="button" popovertarget="revoke-primary-confirm">{{t "tokens.revoke_primary_action"}}</button>
-            <section id="revoke-primary-confirm" class="confirmation-popover" popover aria-labelledby="revoke-primary-warning">
+            <section id="revoke-primary-confirm" class="modal" popover aria-labelledby="revoke-primary-warning">
                 <h3 id="revoke-primary-warning">{{t "tokens.revoke_primary_warning"}}</h3>
                 <p>{{.RevokePrimaryCounts}}</p>
                 <form method="post" action="{{path $.BaseURL "/server/preferences/token/revoke"}}">
                     <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
                     <div class="form-group">
                         <label for="confirm-primary-last4">{{.ConfirmPrimaryLast4}}</label>
-                        <input class="form-input" id="confirm-primary-last4" name="confirm" type="text" inputmode="text" pattern="[A-Za-z0-9]{4}" minlength="4" maxlength="4" autocomplete="off" required>
+                        <input class="input" id="confirm-primary-last4" name="confirm" type="text" inputmode="text" pattern="[A-Za-z0-9]{4}" minlength="4" maxlength="4" autocomplete="off" required>
                     </div>
                     <button class="btn btn-danger" type="submit">{{t "tokens.revoke_primary_action"}}</button>
                     <button class="btn btn-ghost" type="button" popovertarget="revoke-primary-confirm" popovertargetaction="hide">{{t "common.cancel"}}</button>
@@ -674,14 +693,14 @@
         </section>
     </div>
 
-    <section class="section-card token-linked-card" aria-labelledby="linked-tokens-heading">
+    <section class="section-card stack" aria-labelledby="linked-tokens-heading">
         <h2 id="linked-tokens-heading">{{.LinkedTitle}}</h2>
         {{if .LinkedTokens}}
-        <ul class="token-list">
+        <ul class="stack">
             {{range .LinkedTokens}}
-            <li id="token-{{.ID}}" class="token-list-item">
+            <li id="token-{{.ID}}" class="stack">
                 <h3>{{.Name}}</h3>
-                <p><span class="badge {{if eq .Status "active"}}badge-success{{else if eq .Status "expired"}}badge-warning{{else}}badge-neutral{{end}}">{{t (printf "tokens.status_%s" .Status)}}</span></p>
+                <p><span class="badge {{if eq .Status "active"}}badge-ok{{else if eq .Status "expired"}}badge-warning{{else}}badge-neutral{{end}}">{{t (printf "tokens.status_%s" .Status)}}</span></p>
                 {{if .RevealedToken}}
                 <div class="copy-value" role="group" aria-label="{{t "tokens.linked_token"}}" data-owner-token-kind="linked" data-owner-token="{{.RevealedToken}}"><code>{{.RevealedToken}}</code></div>
                 <button class="copy-btn" type="button" data-copy="{{.RevealedToken}}" data-copied-label="{{t "common.copied"}}"><span class="copy-icon" aria-hidden="true">⧉</span><span class="copy-text" aria-live="polite">{{t "common.copy"}}</span></button>
@@ -694,7 +713,7 @@
                     <div><dt>{{t "tokens.last_used"}}</dt><dd>{{if .LastUsedUTC}}<time datetime="{{.LastUsedISO}}">{{.LastUsedUTC}}</time> {{t "tokens.utc"}}{{else}}{{t "tokens.never_used"}}{{end}}</dd></div>
                     <div><dt>{{t "tokens.expires"}}</dt><dd>{{if .ExpiresUTC}}<time datetime="{{.ExpiresISO}}">{{.ExpiresUTC}}</time> {{t "tokens.utc"}}{{else}}{{t "tokens.expiry_never"}}{{end}}</dd></div>
                 </dl>
-                <div class="token-toolbar">
+                <div class="cluster">
                     {{if not .RevealedToken}}
                     <form method="post" action="{{path $.BaseURL (printf "/server/preferences/tokens/%s/reveal" .ID)}}">
                         <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
@@ -706,19 +725,19 @@
                         <summary class="btn btn-secondary">{{t "common.edit"}}</summary>
                         <form method="post" action="{{path $.BaseURL (printf "/server/preferences/tokens/%s/update" .ID)}}">
                             <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                            <div class="form-group"><label for="token-name-{{.ID}}">{{t "tokens.name"}}</label><input class="form-input" id="token-name-{{.ID}}" name="name" value="{{.Name}}" required minlength="1" maxlength="64"></div>
-                            <div class="form-group"><label for="token-expires-{{.ID}}">{{t "tokens.expiry"}}</label><select class="form-input" id="token-expires-{{.ID}}" name="expires"><option value="">{{t "tokens.expiry_keep"}}</option><option value="never">{{t "tokens.expiry_never"}}</option><option value="7d">{{t "tokens.expiry_7d"}}</option><option value="30d">{{t "tokens.expiry_30d"}}</option><option value="90d">{{t "tokens.expiry_90d"}}</option><option value="1y">{{t "tokens.expiry_1y"}}</option><option value="custom">{{t "tokens.expiry_custom"}}</option></select></div>
-                            <details class="form-group"><summary>{{t "tokens.custom_expiry"}}</summary><label for="token-expires-on-{{.ID}}">{{t "tokens.expires_on"}}</label><input class="form-input" id="token-expires-on-{{.ID}}" name="expires_on" type="date"></details>
+                            <div class="form-group"><label for="token-name-{{.ID}}">{{t "tokens.name"}}</label><input class="input" id="token-name-{{.ID}}" name="name" value="{{.Name}}" required minlength="1" maxlength="64"></div>
+                            <div class="form-group"><label for="token-expires-{{.ID}}">{{t "tokens.expiry"}}</label><select class="input" id="token-expires-{{.ID}}" name="expires"><option value="">{{t "tokens.expiry_keep"}}</option><option value="never">{{t "tokens.expiry_never"}}</option><option value="7d">{{t "tokens.expiry_7d"}}</option><option value="30d">{{t "tokens.expiry_30d"}}</option><option value="90d">{{t "tokens.expiry_90d"}}</option><option value="1y">{{t "tokens.expiry_1y"}}</option><option value="custom">{{t "tokens.expiry_custom"}}</option></select></div>
+                            <details class="form-group"><summary>{{t "tokens.custom_expiry"}}</summary><label for="token-expires-on-{{.ID}}">{{t "tokens.expires_on"}}</label><input class="input" id="token-expires-on-{{.ID}}" name="expires_on" type="date"></details>
                             <button class="btn btn-primary" type="submit">{{t "common.save"}}</button>
                         </form>
                     </details>
-                    <button class="btn btn-danger-ghost" type="button" popovertarget="revoke-{{.ID}}">{{t "common.revoke"}}</button>
+                    <button class="btn btn-danger" type="button" popovertarget="revoke-{{.ID}}">{{t "common.revoke"}}</button>
                 </div>
-                <section id="rotate-{{.ID}}" class="confirmation-popover" popover aria-labelledby="rotate-warning-{{.ID}}">
+                <section id="rotate-{{.ID}}" class="modal" popover aria-labelledby="rotate-warning-{{.ID}}">
                     <h3 id="rotate-warning-{{.ID}}">{{.RotateWarning}}</h3>
                     <form method="post" action="{{path $.BaseURL (printf "/server/preferences/tokens/%s/rotate" .ID)}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-danger" type="submit">{{t "common.rotate"}}</button><button class="btn btn-ghost" type="button" popovertarget="rotate-{{.ID}}" popovertargetaction="hide">{{t "common.cancel"}}</button></form>
                 </section>
-                <section id="revoke-{{.ID}}" class="confirmation-popover" popover aria-labelledby="revoke-warning-{{.ID}}">
+                <section id="revoke-{{.ID}}" class="modal" popover aria-labelledby="revoke-warning-{{.ID}}">
                     <h3 id="revoke-warning-{{.ID}}">{{.RevokeWarning}}</h3>
                     <form method="post" action="{{path $.BaseURL (printf "/server/preferences/tokens/%s/revoke" .ID)}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-danger" type="submit">{{t "common.revoke"}}</button><button class="btn btn-ghost" type="button" popovertarget="revoke-{{.ID}}" popovertargetaction="hide">{{t "common.cancel"}}</button></form>
                 </section>

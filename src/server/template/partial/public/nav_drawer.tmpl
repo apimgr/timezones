@@ -1,0 +1,9 @@
+{{define "nav_drawer"}}
+    <nav class="nav-panel" id="nav-panel" aria-label="{{t "nav.main"}}">
+        <label class="nav-close" for="nav-toggle" aria-label="{{t "nav.close"}}" aria-controls="nav-panel">✕</label>
+        <a class="nav-link" href="{{path .BaseURL "/"}}"{{if eq .Page "home"}} aria-current="page"{{end}}>{{t "common.home"}}</a>
+        <a class="nav-link" href="{{path .BaseURL "/timezones"}}"{{if eq .Page "timezones"}} aria-current="page"{{end}}>{{t "common.timezones"}}</a>
+        <a class="nav-link" href="{{path .BaseURL "/stats"}}"{{if or (eq .Page "stats") (eq .Page "current-time")}} aria-current="page"{{end}}>{{t "common.statistics"}}</a>
+    </nav>
+    <label class="nav-overlay" for="nav-toggle" aria-label="{{t "nav.close"}}"></label>
+{{end}}

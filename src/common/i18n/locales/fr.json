@@ -78,7 +78,9 @@
     "edit": "Modifier",
     "reveal": "Afficher",
     "revoke": "Révoquer",
-    "rotate": "Faire pivoter"
+    "rotate": "Faire pivoter",
+    "confirm": "Confirmer",
+    "notifications": "Notifications"
   },
   "nav": {
     "about": "À propos",
@@ -963,5 +965,15 @@
     "service_install": "Installer, activer et démarrer le service",
     "service_disable": "Arrêter et désactiver le service",
     "service_uninstall": "Arrêter, désactiver et supprimer le service"
+  },
+  "homepage": {
+    "title": "{project_name}",
+    "description": "Bienvenue dans la référence des fuseaux horaires.",
+    "sections": {}
+  },
+  "update": {
+    "available": "Une nouvelle version est disponible.",
+    "now": "Mettre à jour",
+    "later": "Plus tard"
   }
 }

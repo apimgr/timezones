@@ -13,7 +13,7 @@ import (
 )
 
 var serverCompletionFlags = []string{
-	"--help", "--version", "--mode", "--config", "--data", "--cache", "--log", "--backup", "--pid",
+	"--help", "--version", "--show-config", "--mode", "--config", "--data", "--cache", "--log", "--backup", "--pid",
 	"--address", "--port", "--baseurl", "--status", "--service", "--daemon", "--debug", "--i2p",
 	"--maintenance", "--update", "--shell", "--color", "--lang",
 }

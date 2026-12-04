@@ -179,6 +179,7 @@ func (s *Server) mountAPIRoutes(registry *routeRegistry) {
 	}
 	const api = "/api/{api_version}"
 	add("GET", api, "getAPIRoot", "Get API identity and endpoint entry points", "none", true, nil, routeModel("APIResponse"), s.handleAPIRoot)
+	add("GET", api+"/homepage", "getHomepage", "Get localized homepage content", "none", true, nil, routeModel("HomepageResponse"), s.handleHomepageAPI)
 	add("GET", api+"/server/auth/check", "checkAPIToken", "Check the presented API credential", "token", false, nil, routeModel("APIResponse"), s.handleAuthCheck)
 	add("GET", api+"/server/about", "getAboutPage", "Get about information", "none", true, nil, routeModel("PageResponse"), s.handleAboutAPI)
 	add("GET", api+"/server/help", "getHelpPage", "Get help information", "none", true, nil, routeModel("PageResponse"), s.handleHelpAPI)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -232,7 +233,19 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 		if err != nil {
 			return fmt.Errorf("invalid application directory: %w", err)
 		}
-		*directory = safe
+		resolved, err := paths.ResolveOwnedPath(safe, true, true)
+		if err != nil {
+			return fmt.Errorf("resolve application directory %s: %w", safe, err)
+		}
+		*directory = resolved
+	}
+	databaseDir, err := resolveDatabaseDir(*dataDir, os.Getenv("DATABASE_DIR"))
+	if err != nil {
+		return fmt.Errorf("invalid database directory: %w", err)
+	}
+	databaseDir, err = paths.ResolveOwnedPath(databaseDir, true, true)
+	if err != nil {
+		return fmt.Errorf("resolve database directory: %w", err)
 	}
 
 	// Create project directories before opening configuration or data files.
@@ -246,6 +259,28 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 		}
 		if err := os.Chmod(directory, directoryMode); err != nil {
 			return fmt.Errorf("set application directory permissions: %w", err)
+		}
+	}
+	privateDirectories := []string{
+		filepath.Join(*configDir, "server.d"),
+		filepath.Join(*configDir, "ssl"),
+		filepath.Join(*configDir, "tor"),
+		filepath.Join(*configDir, "i2p"),
+		filepath.Join(*dataDir, "assets"),
+		filepath.Join(*dataDir, "db"),
+		filepath.Join(*dataDir, "security"),
+		filepath.Join(*dataDir, "tor"),
+		filepath.Join(*dataDir, "tor", "site"),
+		databaseDir,
+	}
+	for _, directory := range privateDirectories {
+		resolved, resolveErr := paths.ResolveOwnedPath(directory, true, true)
+		if resolveErr != nil {
+			log.Printf("WARN: app-owned directory unavailable %s: %v", directory, resolveErr)
+			continue
+		}
+		if chmodErr := os.Chmod(resolved, 0700); chmodErr != nil {
+			log.Printf("WARN: cannot secure app-owned directory %s: %v", directory, chmodErr)
 		}
 	}
 	backupDirReady := true
@@ -271,6 +306,9 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 		return detachErr
 	} else if detached {
 		return nil
+	}
+	if err := recoverPendingServerUpdate(*dataDir); err != nil {
+		return fmt.Errorf("recover pending server update: %w", err)
 	}
 	loggingManager, err := logging.Open(*logsDir, nil, runtimeConfig.DebugEnabled)
 	if err != nil {
@@ -327,6 +365,30 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		return fmt.Errorf("load configuration: %w", err)
+	}
+	if runtimeConfig.ShowConfig {
+		if runtimeConfig.Port != "" {
+			cfg = config.ApplyRuntimeOverride(cfg, "server.port", runtimeConfig.Port, config.ValueSource{Layer: "flag", Name: "--port"})
+		} else if value := strings.TrimSpace(os.Getenv("PORT")); value != "" {
+			cfg = config.ApplyRuntimeOverride(cfg, "server.port", value, config.ValueSource{Layer: "environment", Name: "PORT"})
+		}
+		if runtimeConfig.Address != "" {
+			cfg = config.ApplyRuntimeOverride(cfg, "server.address", runtimeConfig.Address, config.ValueSource{Layer: "flag", Name: "--address"})
+		} else if value := strings.TrimSpace(os.Getenv("LISTEN")); value != "" {
+			cfg = config.ApplyRuntimeOverride(cfg, "server.address", value, config.ValueSource{Layer: "environment", Name: "LISTEN"})
+		}
+		if runtimeConfig.Mode != "" {
+			cfg = config.ApplyRuntimeOverride(cfg, "server.mode", runtimeConfig.Mode, config.ValueSource{Layer: "flag", Name: "--mode"})
+		}
+		if runtimeConfig.BaseURL != "" {
+			cfg = config.ApplyRuntimeOverride(cfg, "server.baseurl", runtimeConfig.BaseURL, config.ValueSource{Layer: "flag", Name: "--baseurl"})
+		}
+		if runtimeConfig.I2P != "" {
+			cfg = config.ApplyRuntimeOverride(cfg, "server.i2p.enabled", runtimeConfig.I2P == "true", config.ValueSource{Layer: "flag", Name: "--i2p"})
+		}
+		encoder := json.NewEncoder(os.Stdout)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(cfg.DiagnosticSettings())
 	}
 	if err := configureOutputColor(runtimeConfig.Color, nestedConfigString(cfg.Values, "output", "color")); err != nil {
 		return err
@@ -387,10 +449,20 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 		setConfigValue(cfg.Values, true, "server", "i2p", "enabled")
 	}
 
-	dbStore, err := openDatabase(cfg, *dataDir, legacySecrets)
+	dbStore, err := openDatabaseAt(cfg, *dataDir, databaseDir, legacySecrets)
 	if err != nil {
-		return fmt.Errorf("initialize database: %w", err)
+		log.Printf("ERROR: database initialization failed; entering database maintenance mode")
+		retry := func() (*database.Store, error) {
+			return openDatabaseAt(cfg, *dataDir, databaseDir, legacySecrets)
+		}
+		return waitForDatabaseRecovery(ctx, runtimeConfig, cfg, nil, retry)
 	}
+	if dbStore.MirrorStatus() == database.MirrorMaintenance {
+		return waitForDatabaseRecovery(ctx, runtimeConfig, cfg, dbStore, func() (*database.Store, error) {
+			return openDatabaseAt(cfg, *dataDir, databaseDir, legacySecrets)
+		})
+	}
+	processUpdateRollbackNotice(ctx, *dataDir, cfg, dbStore)
 	defer func() {
 		if err := dbStore.Close(); err != nil {
 			log.Printf("Database shutdown failed: %v", err)
@@ -529,6 +601,7 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 	srv.SetDatabase(dbStore)
 	srv.SetDataDir(*dataDir)
 	srv.SetConfigDir(*configDir)
+	srv.SetLogsDir(*logsDir)
 	cacheStore, err := cache.NewFromConfig(cfg.Values, *configDir)
 	if err != nil {
 		return fmt.Errorf("configure cache: %w", err)
@@ -834,6 +907,31 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 	if err := i2pManager.Start(); err != nil {
 		log.Printf("WARN: I2P manager did not start: %v", err)
 	}
+	updateWatchdogMu.Lock()
+	updateCandidate := activeUpdateAttempt != nil
+	updateWatchdogMu.Unlock()
+	if updateCandidate {
+		listenerAddress, _, splitErr := net.SplitHostPort(listeners[0].listener.Addr().String())
+		if splitErr != nil {
+			return fmt.Errorf("resolve local update readiness address: %w", splitErr)
+		}
+		if listenerAddress == "" || listenerAddress == "0.0.0.0" || listenerAddress == "::" || listenerAddress == "[::]" {
+			listenerAddress = "127.0.0.1"
+		}
+		deadline := time.Now().Add(updateAttemptTimeout)
+		for checkStatus(listenerAddress, *port) != 0 {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if !time.Now().Before(deadline) {
+				return errors.New("updated server failed its local readiness check")
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		if err := markPendingServerUpdateReady(*dataDir); err != nil {
+			return err
+		}
+	}
 	if runtimeConfig.Ready != nil {
 		close(runtimeConfig.Ready)
 	}
@@ -1067,6 +1165,21 @@ func i2pHealth(status overlay.I2PStatus) map[string]any {
 }
 
 func openDatabase(cfg *config.Config, dataDir string, legacySecrets map[string]string) (*database.Store, error) {
+	if message, _ := cfg.Server.Database["init_error"].(string); message != "" {
+		return nil, errors.New(message)
+	}
+	databaseDir, err := resolveDatabaseDir(dataDir, os.Getenv("DATABASE_DIR"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid database directory: %w", err)
+	}
+	databaseDir, err = paths.ResolveOwnedPath(databaseDir, true, true)
+	if err != nil {
+		return nil, fmt.Errorf("resolve database directory: %w", err)
+	}
+	return openDatabaseAt(cfg, dataDir, databaseDir, legacySecrets)
+}
+
+func openDatabaseAt(cfg *config.Config, dataDir, databaseDir string, legacySecrets map[string]string) (*database.Store, error) {
 	settings := cfg.Server.Database
 	if message, _ := settings["init_error"].(string); message != "" {
 		return nil, errors.New(message)
@@ -1093,19 +1206,50 @@ func openDatabase(cfg *config.Config, dataDir string, legacySecrets map[string]s
 	for _, name := range secretNames {
 		initialSecrets = append(initialSecrets, database.Secret{Name: name, Value: legacySecrets[name]})
 	}
-	options := database.Options{Driver: driver, URL: connection, Token: token, Pool: pool, InitialSecrets: initialSecrets}
+	options := database.Options{Driver: driver, URL: connection, Token: token, Pool: pool, InitialSecrets: initialSecrets, DBDir: databaseDir}
+	var mirrorEvents *databaseMirrorEvents
+	if strings.EqualFold(driver, "libsql") || strings.EqualFold(driver, "turso") {
+		mirrorEvents = newDatabaseMirrorEvents(cfg)
+		options.MirrorOnDegraded = mirrorEvents.degraded
+		options.MirrorOnRecovered = mirrorEvents.recovered
+		options.MirrorOnConflict = mirrorEvents.conflict
+		mirrorSettings, _ := settings["cache"].(map[string]any)
+		options.MirrorPath, _ = mirrorSettings["path"].(string)
+		if options.MirrorPath == "" {
+			options.MirrorPath = filepath.Join(databaseDir, "cache.db")
+		}
+		options.MirrorSyncInterval = configDuration(mirrorSettings["sync_interval"])
+		options.MirrorMaxAge = configDuration(mirrorSettings["max_age"])
+		encodedKey := strings.TrimPrefix(nestedConfigString(cfg.Values, "server", "security", "encryption_key"), "enc:")
+		key, decodeErr := base64.RawStdEncoding.DecodeString(encodedKey)
+		if decodeErr != nil {
+			key, decodeErr = base64.StdEncoding.DecodeString(encodedKey)
+		}
+		if decodeErr != nil || len(key) != 32 {
+			return nil, errors.New("invalid server.security.encryption_key for database mirror")
+		}
+		options.MirrorKey = key
+	}
 	if driver == "" || driver == "sqlite" || driver == "sqlite2" || driver == "sqlite3" {
 		path := connection
 		if path == "" {
-			databaseDir, err := resolveDatabaseDir(dataDir, os.Getenv("DATABASE_DIR"))
-			if err != nil {
-				return nil, fmt.Errorf("invalid database directory: %w", err)
-			}
 			path = filepath.Join(databaseDir, "server.db")
 		}
 		options.Path = path
 	}
-	return database.Open(context.Background(), options)
+	store, openErr := database.Open(context.Background(), options)
+	if mirrorEvents != nil && store != nil {
+		mirrorEvents.attach(store)
+		if store.MirrorStatus() == database.MirrorDegraded {
+			mirrorEvents.mu.Lock()
+			initialEventMissing := mirrorEvents.degradedSince.IsZero()
+			mirrorEvents.mu.Unlock()
+			if initialEventMissing {
+				mirrorEvents.degraded(errors.New("remote database unavailable at startup"))
+			}
+		}
+	}
+	return store, openErr
 }
 
 func resolveDatabaseDir(dataDir, configuredDir string) (string, error) {
@@ -1295,6 +1439,7 @@ func printHelp() {
 	fmt.Fprintf(&help, "-h, --help                             - %s\n", text("show_help"))
 	fmt.Fprintf(&help, "-v, --version                          - %s\n", text("show_version"))
 	fmt.Fprintf(&help, "--status                               - %s\n\n", text("show_status"))
+	fmt.Fprintf(&help, "--show-config                          - %s\n\n", "Print merged configuration with source labels (secrets masked)")
 	fmt.Fprintf(&help, "%s:\n", text("shell_heading"))
 	fmt.Fprintf(&help, "--shell completions [SHELL]            - %s\n", text("shell_completions"))
 	fmt.Fprintf(&help, "--shell init [SHELL]                   - %s\n", text("shell_init"))

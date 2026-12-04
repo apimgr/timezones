@@ -82,13 +82,17 @@ func runUpdateCommand(command string, arguments []string) error {
 		fmt.Println(serverCLIFormat("update_available", map[string]string{"tag": release.TagName, "version": Version, "branch": branch}))
 		return nil
 	}
-	if !isStartedElevated() {
-		return errors.New(serverCLIText("update_root_required"))
-	}
-	if err := installServerRelease(ctx, release); err != nil {
+	executable, err := currentServerExecutable()
+	if err != nil {
 		return err
 	}
-	fmt.Println(serverCLIFormat("update_installed", map[string]string{"tag": release.TagName}))
+	if !isStartedElevated() && !isUserOwnedExecutable(executable) {
+		return errors.New(serverCLIText("update_root_required"))
+	}
+	if _, err := installServerRelease(ctx, release); err != nil {
+		return err
+	}
+	setUpdateAttemptEnvironment(release.TagName)
 	return restartUpdatedServer()
 }
 
@@ -429,7 +433,23 @@ func buildTime() time.Time {
 	return time.Unix(epoch, 0).UTC()
 }
 
-func installServerRelease(ctx context.Context, release *githubRelease) error {
+func installServerRelease(ctx context.Context, release *githubRelease) (*pendingServerUpdate, error) {
+	if release == nil || strings.TrimSpace(release.TagName) == "" {
+		return nil, errors.New("release version is missing")
+	}
+	dataDir, err := updateDataDirectory()
+	if err != nil {
+		return nil, err
+	}
+	updateDir := filepath.Join(dataDir, "update")
+	if err := os.MkdirAll(updateDir, 0700); err != nil {
+		return nil, fmt.Errorf("create update directory: %w", err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(updateDir, 0700); err != nil {
+			return nil, fmt.Errorf("secure update directory: %w", err)
+		}
+	}
 	assetName := paths.ProjectName + "-" + runtime.GOOS + "-" + runtime.GOARCH
 	if runtime.GOOS == "windows" {
 		assetName += ".exe"
@@ -444,15 +464,15 @@ func installServerRelease(ctx context.Context, release *githubRelease) error {
 		}
 	}
 	if assetURL == "" || checksumURL == "" {
-		return fmt.Errorf("release %s does not publish this platform binary and sha256.txt", release.TagName)
+		return nil, fmt.Errorf("release %s does not publish this platform binary and sha256.txt", release.TagName)
 	}
 	if !strings.HasPrefix(assetURL, "https://github.com/") || !strings.HasPrefix(checksumURL, "https://github.com/") {
-		return errors.New("release asset URLs must use GitHub HTTPS")
+		return nil, errors.New("release asset URLs must use GitHub HTTPS")
 	}
 	client := &http.Client{Timeout: 2 * time.Minute}
 	checksumBody, err := downloadReleaseData(ctx, client, checksumURL, 1<<20)
 	if err != nil {
-		return fmt.Errorf("download release checksums: %w", err)
+		return nil, fmt.Errorf("download release checksums: %w", err)
 	}
 	expected := ""
 	for _, line := range strings.Split(string(checksumBody), "\n") {
@@ -463,69 +483,81 @@ func installServerRelease(ctx context.Context, release *githubRelease) error {
 		}
 	}
 	if len(expected) != 64 {
-		return fmt.Errorf("release checksum file has no valid entry for %s", assetName)
+		return nil, fmt.Errorf("release checksum file has no valid entry for %s", assetName)
 	}
 	if _, err := hex.DecodeString(expected); err != nil {
-		return fmt.Errorf("release checksum for %s is invalid", assetName)
+		return nil, fmt.Errorf("release checksum for %s is invalid", assetName)
 	}
 	temporaryDirectory, err := os.MkdirTemp(filepath.Join(os.TempDir(), paths.OrgName), paths.ProjectName+"-")
 	if errors.Is(err, os.ErrNotExist) {
 		if mkdirErr := os.MkdirAll(filepath.Join(os.TempDir(), paths.OrgName), 0700); mkdirErr != nil {
-			return fmt.Errorf("create private update directory: %w", mkdirErr)
+			return nil, fmt.Errorf("create private update directory: %w", mkdirErr)
 		}
 		temporaryDirectory, err = os.MkdirTemp(filepath.Join(os.TempDir(), paths.OrgName), paths.ProjectName+"-")
 	}
 	if err != nil {
-		return fmt.Errorf("create update workspace: %w", err)
+		return nil, fmt.Errorf("create update workspace: %w", err)
 	}
 	defer os.RemoveAll(temporaryDirectory)
 	if err := os.Chmod(temporaryDirectory, 0700); err != nil {
-		return err
+		return nil, err
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, assetURL, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	request.Header.Set("User-Agent", paths.ProjectName+"/"+Version)
 	response, err := client.Do(request)
 	if err != nil {
-		return fmt.Errorf("download release binary: %w", err)
+		return nil, fmt.Errorf("download release binary: %w", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("download release binary returned %s", response.Status)
+		return nil, fmt.Errorf("download release binary returned %s", response.Status)
 	}
 	stagedPath := filepath.Join(temporaryDirectory, assetName)
 	stagedFile, err := os.OpenFile(stagedPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
-		return fmt.Errorf("create staged update: %w", err)
+		return nil, fmt.Errorf("create staged update: %w", err)
 	}
 	hash := sha256.New()
 	written, copyErr := io.Copy(io.MultiWriter(stagedFile, hash), io.LimitReader(response.Body, 512<<20))
 	syncErr := stagedFile.Sync()
 	closeErr := stagedFile.Close()
 	if copyErr != nil || syncErr != nil || closeErr != nil {
-		return fmt.Errorf("save staged update: %w", errors.Join(copyErr, syncErr, closeErr))
+		return nil, fmt.Errorf("save staged update: %w", errors.Join(copyErr, syncErr, closeErr))
 	}
 	if written == 0 || hex.EncodeToString(hash.Sum(nil)) != expected {
-		return errors.New("release binary checksum did not match sha256.txt")
+		return nil, errors.New("release binary checksum did not match sha256.txt")
 	}
 	if runtime.GOOS != "windows" {
 		if err := os.Chmod(stagedPath, 0755); err != nil {
-			return fmt.Errorf("set staged binary permissions: %w", err)
+			return nil, fmt.Errorf("set staged binary permissions: %w", err)
 		}
 	}
-	executable, err := os.Executable()
+	executable, err := currentServerExecutable()
 	if err != nil {
-		return fmt.Errorf("resolve current executable: %w", err)
+		return nil, err
 	}
-	if resolved, err := filepath.EvalSymlinks(executable); err == nil {
-		executable = resolved
+	serviceStopped, err := stopServerServiceForUpdate()
+	if err != nil {
+		return nil, err
+	}
+	pending, err := preparePendingServerUpdate(executable, release.TagName, dataDir)
+	if err != nil {
+		if serviceStopped {
+			_ = startServerServiceAfterUpdate()
+		}
+		return nil, err
 	}
 	if err := replaceServerBinary(executable, stagedPath); err != nil {
-		return fmt.Errorf("replace server executable: %w", err)
+		cleanupErr := cancelPendingServerUpdate(pending)
+		if serviceStopped {
+			cleanupErr = errors.Join(cleanupErr, startServerServiceAfterUpdate())
+		}
+		return nil, errors.Join(fmt.Errorf("replace server executable: %w", err), cleanupErr)
 	}
-	return nil
+	return pending, nil
 }
 
 func downloadReleaseData(ctx context.Context, client *http.Client, source string, limit int64) ([]byte, error) {
@@ -546,3 +578,16 @@ func downloadReleaseData(ctx context.Context, client *http.Client, source string
 }
 
 func restartUpdatedServer() error { return restartServerProcess() }
+
+func currentServerExecutable() (string, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("resolve current executable: %w", err)
+	}
+	if resolved, resolveErr := filepath.EvalSymlinks(executable); resolveErr == nil {
+		executable = resolved
+	} else {
+		return "", fmt.Errorf("resolve current executable path: %w", resolveErr)
+	}
+	return filepath.Abs(executable)
+}

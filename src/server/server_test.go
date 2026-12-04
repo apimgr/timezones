@@ -152,8 +152,56 @@ func TestHandleHome(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d, body=%s", rec.Code, http.StatusOK, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "Timezones API") {
+	if !strings.Contains(rec.Body.String(), "<h1 class=\"page-title\">Timezones</h1>") || !strings.Contains(rec.Body.String(), `class="page-header text-center"`) {
 		t.Error("home page missing expected title")
+	}
+}
+
+func TestHomepageAPIUsesLocalizedDataContract(t *testing.T) {
+	s := newTestServer(t)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/homepage", nil)
+	recorder := httptest.NewRecorder()
+	serveTestRequest(s, recorder, req)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	var response struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Title       string `json:"title"`
+			Description string `json:"description"`
+			Actions     []any  `json:"actions"`
+			Sections    []any  `json:"sections"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if !response.OK || response.Data.Title != "Timezones" || response.Data.Description == "" || response.Data.Actions == nil || response.Data.Sections == nil {
+		t.Fatalf("homepage contract = %+v", response)
+	}
+}
+
+func TestRuntimeCSSIsGeneratedWithConfigurationETag(t *testing.T) {
+	s := newTestServer(t)
+	req := httptest.NewRequest(http.MethodGet, "/static/css/runtime.css", nil)
+	recorder := httptest.NewRecorder()
+	serveTestRequest(s, recorder, req)
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "--toast-duration:") || recorder.Header().Get("ETag") == "" {
+		t.Fatalf("runtime CSS response = %d, headers=%v, body=%s", recorder.Code, recorder.Header(), recorder.Body.String())
+	}
+}
+
+func TestPublicOfflinePageHeadersIncludeVariantAndVary(t *testing.T) {
+	s := newTestServer(t)
+	req := httptest.NewRequest(http.MethodGet, "/server/about", nil)
+	recorder := httptest.NewRecorder()
+	serveTestRequest(s, recorder, req)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	if recorder.Header().Get("X-Offline-Cache") != "public" || recorder.Header().Get("X-Offline-Variant") == "" || recorder.Header().Get("Vary") != "Cookie, Accept-Language" {
+		t.Fatalf("public offline headers = %v", recorder.Header())
 	}
 }
 
@@ -225,7 +273,7 @@ func TestStaticAssetsAreServedFromEmbeddedRoot(t *testing.T) {
 	}{
 		{path: "/static/css/common.css", contentType: "text/css; charset=utf-8", contains: "--color-bg"},
 		{path: "/static/css/components.css", contentType: "text/css; charset=utf-8", contains: ".page-header"},
-		{path: "/static/css/public.css", contentType: "text/css; charset=utf-8", contains: ".nav-checkbox"},
+		{path: "/static/css/public.css", contentType: "text/css; charset=utf-8", contains: ".page-home"},
 		{path: "/static/js/main.js", contentType: "text/javascript; charset=utf-8", contains: "serviceWorker.register"},
 		{path: "/static/js/i18n.js", contentType: "text/javascript; charset=utf-8", contains: "TimezonesLocaleReady"},
 		{path: "/static/vendor/swagger-ui/swagger-ui.css", contentType: "text/css; charset=utf-8", contains: ".swagger-ui"},

@@ -9,7 +9,7 @@ func TestParseConfigMapsFlagsAndBuildMetadata(t *testing.T) {
 	cfg, err := parseConfig([]string{
 		"--port=8088", "--address=127.0.0.1", "--config=/config", "--data=/data",
 		"--cache=/cache", "--log=/logs", "--backup=/backup", "--pid=/run/timezones.pid",
-		"--baseurl=/tz", "--version", "--status", "--help", "--i2p",
+		"--baseurl=/tz", "--version", "--status", "--show-config", "--help", "--i2p",
 		"--shell=completions", "--color=on", "--lang=fr", "--daemon",
 		"--service=restart", "--maintenance=backup", "--mode=production", "--debug",
 		"--update", "--", "backup.tar.gz",
@@ -23,11 +23,33 @@ func TestParseConfigMapsFlagsAndBuildMetadata(t *testing.T) {
 	if cfg.Port != "8088" || cfg.Address != "127.0.0.1" || cfg.ConfigDir != "/config" || cfg.DataDir != "/data" || cfg.CacheDir != "/cache" || cfg.LogsDir != "/logs" || cfg.BackupDir != "/backup" || cfg.PIDFile != "/run/timezones.pid" || cfg.BaseURL != "/tz" {
 		t.Fatalf("directory and listener options = %#v", cfg)
 	}
-	if !cfg.ShowVersion || !cfg.ShowStatus || !cfg.ShowHelp || cfg.I2P != "true" || cfg.Service != "restart" || cfg.Maintenance != "backup" || cfg.Mode != "production" || !cfg.Debug || !cfg.DebugSet || cfg.UpdateCommand != "true" || !cfg.Daemon || cfg.Color != "on" || cfg.Language != "fr" || cfg.Shell != "completions" {
+	if !cfg.ShowVersion || !cfg.ShowStatus || !cfg.ShowConfig || !cfg.ShowHelp || cfg.I2P != "true" || cfg.Service != "restart" || cfg.Maintenance != "backup" || cfg.Mode != "production" || !cfg.Debug || !cfg.DebugSet || cfg.UpdateCommand != "true" || !cfg.Daemon || cfg.Color != "on" || cfg.Language != "fr" || cfg.Shell != "completions" {
 		t.Fatalf("command options = %#v", cfg)
 	}
 	if !reflect.DeepEqual(cfg.Args, []string{"backup.tar.gz"}) {
 		t.Fatalf("positional arguments = %#v", cfg.Args)
+	}
+}
+
+func TestParseConfigPreservesConfigDirectoryAndParsesShowConfig(t *testing.T) {
+	cfg, err := parseConfig([]string{"--config", "/etc/timezones", "--show-config"})
+	if err != nil {
+		t.Fatalf("parseConfig returned error: %v", err)
+	}
+	if cfg.ConfigDir != "/etc/timezones" || !cfg.ShowConfig {
+		t.Fatalf("config options = dir %q show-config %t", cfg.ConfigDir, cfg.ShowConfig)
+	}
+}
+
+func TestBareConfigFlagPrintsMergedConfiguration(t *testing.T) {
+	for _, args := range [][]string{{"--config"}, {"--config", "--debug"}} {
+		cfg, err := parseConfig(args)
+		if err != nil {
+			t.Fatalf("parseConfig(%q) error = %v", args, err)
+		}
+		if !cfg.ShowConfig {
+			t.Errorf("parseConfig(%q) ShowConfig = false", args)
+		}
 	}
 }
 

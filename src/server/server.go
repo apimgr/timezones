@@ -20,6 +20,7 @@ import (
 	"github.com/apimgr/timezones/src/geoip"
 	"github.com/apimgr/timezones/src/health"
 	"github.com/apimgr/timezones/src/mode"
+	"github.com/apimgr/timezones/src/paths"
 	"github.com/apimgr/timezones/src/timezones"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -53,6 +54,7 @@ type Server struct {
 	geoIPWarnings   sync.Map
 	dataDir         string
 	configDir       string
+	logsDir         string
 	torStatus       func() any
 	i2pStatus       func() any
 	schedulerStatus func() bool
@@ -73,6 +75,7 @@ func New(tzService *timezones.Service, cfg *config.Config, address, port, versio
 		commit:       commit,
 		startedAt:    time.Now(),
 		healthChecks: health.NewRegistry(),
+		logsDir:      paths.GetLogsDir("timezones"),
 	}
 	s.configSnapshot.Store(cfg)
 	s.cacheProbe = cache.NewMemory("")
@@ -142,6 +145,14 @@ func (s *Server) RefreshDatabaseHealth(ctx context.Context) error {
 		ctx = context.Background()
 	}
 	err := s.db.Ping(ctx)
+	if err != nil {
+		if mirror := s.db.MirrorEngine(); mirror != nil {
+			mirror.MarkRemoteFailure(err)
+			if mirror.Ready(ctx) {
+				err = nil
+			}
+		}
+	}
 	s.databaseHealthy.Store(err == nil)
 	return err
 }
@@ -149,6 +160,14 @@ func (s *Server) RefreshDatabaseHealth(ctx context.Context) error {
 func (s *Server) databaseStatus() string {
 	if s == nil || !s.databaseHealthy.Load() {
 		return "error"
+	}
+	if s.db != nil {
+		switch s.db.MirrorStatus() {
+		case database.MirrorDegraded, database.MirrorReconnecting, database.MirrorSyncing:
+			return "degraded"
+		case database.MirrorMaintenance:
+			return "error"
+		}
 	}
 	return "ok"
 }
@@ -253,6 +272,13 @@ func (s *Server) RefreshHealthChecks() {
 // SetConfigDir sets the already-resolved application configuration directory.
 func (s *Server) SetConfigDir(path string) {
 	s.configDir = path
+}
+
+// SetLogsDir sets the already-resolved application audit-log directory.
+func (s *Server) SetLogsDir(path string) {
+	if s != nil && strings.TrimSpace(path) != "" {
+		s.logsDir = path
+	}
 }
 
 // SetOverlayStatus supplies live status snapshots for the managed overlay services.
@@ -615,6 +641,12 @@ func (s *Server) setupRoutes() {
 		registry.Add(Route{Method: method, Path: path, OperationID: routeOperationID(method, path), Summary: summary, Auth: auth, Listed: listed, Page: !strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, "/cli/"), Sitemap: sitemap, Handler: handler})
 	}
 
+	add("GET", "/static/css/runtime.css", "Serve generated runtime CSS", "none", false, false, s.handleRuntimeCSS)
+	add("HEAD", "/static/css/runtime.css", "Check generated runtime CSS", "none", false, false, headOnly(s.handleRuntimeCSS))
+	add("GET", "/static/css/swagger-theme.css", "Serve generated Swagger theme CSS", "none", false, false, s.handleGeneratedThemeCSS)
+	add("HEAD", "/static/css/swagger-theme.css", "Check generated Swagger theme CSS", "none", false, false, headOnly(s.handleGeneratedThemeCSS))
+	add("GET", "/static/css/graphql-theme.css", "Serve generated GraphQL theme CSS", "none", false, false, s.handleGeneratedThemeCSS)
+	add("HEAD", "/static/css/graphql-theme.css", "Check generated GraphQL theme CSS", "none", false, false, headOnly(s.handleGeneratedThemeCSS))
 	add("GET", "/static/*", "Serve static assets", "none", false, false, s.serveStaticAsset)
 	add("HEAD", "/static/*", "Check static assets", "none", false, false, s.serveStaticAsset)
 	add("GET", "/locales/*", "Serve locale resources", "none", false, false, s.handleLocale)

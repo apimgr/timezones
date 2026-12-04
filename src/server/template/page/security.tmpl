@@ -43,7 +43,7 @@
 </header>
 <section class="section-card" aria-labelledby="security-policy-body">
     <h2 id="security-policy-body">{{t "security.disclosure_policy"}}</h2>
-    <pre class="policy-content">{{.Policy}}</pre>
+    <pre>{{.Policy}}</pre>
 </section>
 {{end}}
 
@@ -86,12 +86,12 @@
 {{if .SecurityMode}}
 <section class="section-card" aria-labelledby="security-contact-form">
     <h2 id="security-contact-form">{{t "security.report_vulnerability"}}</h2>
-    {{if .Error}}<p class="form-error" role="alert">{{.Error}}</p>{{end}}
-    <form action="{{path $.BaseURL "/server/contact"}}" method="post" class="form-grid">
+    {{if .Error}}<p class="form-group-error" role="alert">{{.Error}}</p>{{end}}
+    <form action="{{path $.BaseURL "/server/contact"}}" method="post" class="grid">
         <input type="hidden" name="security_id" value="{{.SecurityID}}">
         <input type="hidden" name="form_token" value="{{.FormToken}}">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-        <div class="contact-honeypot" aria-hidden="true"><label for="contact-website">{{t "security.leave_empty"}}</label><input id="contact-website" name="website" tabindex="-1" autocomplete="off"></div>
+        <div class="visually-hidden" aria-hidden="true"><label for="contact-website">{{t "security.leave_empty"}}</label><input id="contact-website" name="website" tabindex="-1" autocomplete="off"></div>
         <label for="report-name">{{t "security.name"}} <span aria-hidden="true">*</span></label>
         <input id="report-name" name="name" maxlength="100" autocomplete="name" value="{{.Submission.Name}}" required>
         <label for="report-email">{{t "security.email"}} <span aria-hidden="true">*</span></label>
@@ -136,10 +136,10 @@
 {{else if .ContactType}}
 <section class="section-card" aria-labelledby="contact-type-form">
     <h2 id="contact-type-form">{{if eq .ContactType "abuse"}}{{t "security.report_abuse"}}{{else if eq .ContactType "dmca"}}{{t "security.send_dmca"}}{{else}}{{t "security.make_privacy_request"}}{{end}}</h2>
-    {{if .Error}}<p class="form-error" role="alert">{{.Error}}</p>{{end}}
-    <form action="{{path $.BaseURL "/server/contact"}}" method="post" class="form-grid">
+    {{if .Error}}<p class="form-group-error" role="alert">{{.Error}}</p>{{end}}
+    <form action="{{path $.BaseURL "/server/contact"}}" method="post" class="grid">
         <input type="hidden" name="type" value="{{.ContactType}}"><input type="hidden" name="form_token" value="{{.FormToken}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="captcha_id" value="{{.CaptchaID}}">
-        <div class="contact-honeypot" aria-hidden="true"><label for="contact-website">{{t "security.leave_empty"}}</label><input id="contact-website" name="website" tabindex="-1" autocomplete="off"></div>
+        <div class="visually-hidden" aria-hidden="true"><label for="contact-website">{{t "security.leave_empty"}}</label><input id="contact-website" name="website" tabindex="-1" autocomplete="off"></div>
         <label for="contact-name">{{t "security.name"}} <span aria-hidden="true">*</span></label><input id="contact-name" name="name" maxlength="100" autocomplete="name" value="{{.Submission.Name}}" required>
         <label for="contact-email">{{t "security.email"}} <span aria-hidden="true">*</span></label><input id="contact-email" name="email" type="email" maxlength="254" autocomplete="email" value="{{.Submission.Email}}" required>
         {{if or (eq .ContactType "abuse") (eq .ContactType "dmca")}}
@@ -188,7 +188,7 @@
 
 {{define "contact-review"}}
 <header class="page-header"><h1 class="page-title">{{t "security.review_report"}}</h1><p class="page-lead">{{t "security.review_contact_description"}}</p></header>
-<section class="section-card review-panel" aria-labelledby="contact-review-title"><h2 id="contact-review-title">{{t "security.confirm_report"}}</h2><dl><div><dt>{{t "security.email"}}</dt><dd>{{.Submission.Email}}</dd></div><div><dt>{{t "security.type"}}</dt><dd>{{.Submission.Type}}</dd></div><div><dt>{{t "security.subject"}}</dt><dd>{{.Submission.Subject}}</dd></div></dl>
+<section class="section-card stack" aria-labelledby="contact-review-title"><h2 id="contact-review-title">{{t "security.confirm_report"}}</h2><dl><div><dt>{{t "security.email"}}</dt><dd>{{.Submission.Email}}</dd></div><div><dt>{{t "security.type"}}</dt><dd>{{.Submission.Type}}</dd></div><div><dt>{{t "security.subject"}}</dt><dd>{{.Submission.Subject}}</dd></div></dl>
 <form action="{{path $.BaseURL "/server/contact"}}" method="post"><input type="hidden" name="step" value="confirm"><input type="hidden" name="review_token" value="{{.ReviewToken}}"><input type="hidden" name="type" value="{{.Submission.Type}}"><input type="hidden" name="name" value="{{.Submission.Name}}"><input type="hidden" name="email" value="{{.Submission.Email}}"><input type="hidden" name="reported_url" value="{{.Submission.ReportedURL}}"><input type="hidden" name="reason" value="{{.Submission.Reason}}"><input type="hidden" name="copyrighted_work" value="{{.Submission.CopyrightedWork}}"><input type="hidden" name="good_faith" value="{{.Submission.GoodFaith}}"><input type="hidden" name="accuracy" value="{{.Submission.Accuracy}}"><input type="hidden" name="signature" value="{{.Submission.Signature}}"><input type="hidden" name="request_kind" value="{{.Submission.RequestKind}}"><input type="hidden" name="subject" value="{{.Submission.Subject}}"><input type="hidden" name="message" value="{{.Submission.Message}}"><input type="hidden" name="website" value="{{.Submission.Website}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><label><input type="checkbox" name="confirmed" value="true" required> {{t "security.confirm_genuine_report"}}</label><button type="submit">{{t "security.confirm_report"}}</button></form>
 <form action="{{path $.BaseURL "/server/contact"}}" method="post"><input type="hidden" name="step" value="edit"><input type="hidden" name="review_token" value="{{.ReviewToken}}"><input type="hidden" name="type" value="{{.Submission.Type}}"><input type="hidden" name="name" value="{{.Submission.Name}}"><input type="hidden" name="email" value="{{.Submission.Email}}"><input type="hidden" name="reported_url" value="{{.Submission.ReportedURL}}"><input type="hidden" name="reason" value="{{.Submission.Reason}}"><input type="hidden" name="copyrighted_work" value="{{.Submission.CopyrightedWork}}"><input type="hidden" name="good_faith" value="{{.Submission.GoodFaith}}"><input type="hidden" name="accuracy" value="{{.Submission.Accuracy}}"><input type="hidden" name="signature" value="{{.Submission.Signature}}"><input type="hidden" name="request_kind" value="{{.Submission.RequestKind}}"><input type="hidden" name="subject" value="{{.Submission.Subject}}"><input type="hidden" name="message" value="{{.Submission.Message}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button type="submit">{{t "security.edit_report"}}</button></form></section>
 {{end}}
@@ -197,10 +197,10 @@
 
 {{define "security-review"}}
 <header class="page-header"><h1 class="page-title">{{t "security.review_security_report"}}</h1><p class="page-lead">{{t "security.review_security_description"}}</p></header>
-<section class="section-card review-panel" aria-labelledby="security-review-title">
+<section class="section-card stack" aria-labelledby="security-review-title">
     <h2 id="security-review-title">{{t "security.confirm_report"}}</h2>
     <dl><div><dt>{{t "security.email"}}</dt><dd>{{.ReviewEmail}}</dd></div><div><dt>{{t "security.vulnerability_summary"}}</dt><dd>{{.ReviewSubject}}</dd></div></dl>
-    <form action="{{path $.BaseURL "/server/contact"}}" method="post" class="form-grid">
+    <form action="{{path $.BaseURL "/server/contact"}}" method="post" class="grid">
         <input type="hidden" name="step" value="confirm"><input type="hidden" name="review_token" value="{{.ReviewToken}}"><input type="hidden" name="security_id" value="{{.Submission.SecurityID}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="captcha_id" value="{{.Submission.CaptchaID}}"><input type="hidden" name="captcha_answer" value="{{.Submission.CaptchaAnswer}}">
         <input type="hidden" name="name" value="{{.Submission.Name}}"><input type="hidden" name="email" value="{{.Submission.Email}}"><input type="hidden" name="researcher_gpg" value="{{.Submission.ResearcherGPG}}"><input type="hidden" name="component" value="{{.Submission.Component}}"><input type="hidden" name="reported_url" value="{{.Submission.ReportedURL}}"><input type="hidden" name="severity" value="{{.Submission.Severity}}"><input type="hidden" name="summary" value="{{.Submission.Summary}}"><input type="hidden" name="steps" value="{{.Submission.Steps}}"><input type="hidden" name="impact" value="{{.Submission.Impact}}"><input type="hidden" name="suggested_fix" value="{{.Submission.SuggestedFix}}"><input type="hidden" name="cve_requested" value="{{.Submission.CVERequested}}"><input type="hidden" name="disclosure_days" value="{{.Submission.DisclosureDays}}"><input type="hidden" name="credit_preference" value="{{.Submission.CreditPreference}}"><input type="hidden" name="credit_handle" value="{{.Submission.CreditHandle}}"><input type="hidden" name="coordinated_disclosure" value="{{.Submission.CoordinatedDisclosure}}"><input type="hidden" name="website" value="{{.Submission.Website}}">
         <label><input type="checkbox" name="confirmed" value="true" required> {{t "security.confirm_genuine_report"}}.</label>

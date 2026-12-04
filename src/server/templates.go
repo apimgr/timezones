@@ -11,7 +11,7 @@ import (
 	"github.com/apimgr/timezones/src/common/i18n"
 )
 
-//go:embed templates/*
+//go:embed template
 var templateFS embed.FS
 
 //go:embed static/*
@@ -28,12 +28,17 @@ func init() {
 	if err != nil {
 		panic("Failed to initialize static assets: " + err.Error())
 	}
-	templates, err = template.New("base.html").Funcs(template.FuncMap{
+	templates, err = template.New("base").Funcs(template.FuncMap{
 		"t":            func(string) string { return "" },
 		"path":         func(_ string, target string) string { return target },
 		"markdown":     func(string) template.HTML { return "" },
 		"operatorHTML": func(string) template.HTML { return "" },
-	}).ParseFS(templateFS, "templates/*.html")
+	}).ParseFS(templateFS,
+		"template/layout/*.tmpl",
+		"template/partial/*.tmpl",
+		"template/partial/public/*.tmpl",
+		"template/page/*.tmpl",
+	)
 	if err != nil {
 		panic("Failed to parse templates: " + err.Error())
 	}
@@ -52,6 +57,10 @@ func renderTemplate(w http.ResponseWriter, tmpl string, data interface{}) error 
 		}
 		if publicOffline, ok := values["PublicOffline"].(bool); ok && publicOffline {
 			w.Header().Set("X-Offline-Cache", "public")
+			if variant, ok := values["OfflineVariant"].(string); ok && variant != "" {
+				w.Header().Set("X-Offline-Variant", variant)
+			}
+			w.Header().Set("Vary", "Cookie, Accept-Language")
 		}
 	}
 	renderer, err := templates.Clone()
@@ -72,9 +81,31 @@ func renderTemplate(w http.ResponseWriter, tmpl string, data interface{}) error 
 		},
 	})
 	if tmpl == "base.html" {
-		return renderer.ExecuteTemplate(w, "base.html", data)
+		page := "error"
+		if values, ok := data.(map[string]interface{}); ok {
+			if requested, ok := values["Page"].(string); ok {
+				page = templatePageName(requested)
+			}
+		}
+		if _, err := renderer.New("content").Parse(`{{define "content"}}{{template "` + page + `" .}}{{end}}`); err != nil {
+			return err
+		}
+		return renderer.ExecuteTemplate(w, "base", data)
 	}
 	return renderer.ExecuteTemplate(w, strings.TrimSuffix(tmpl, ".html"), data)
+}
+
+func templatePageName(page string) string {
+	switch page {
+	case "home":
+		return "home"
+	case "about", "help", "mcp-help", "privacy", "preferences", "preferences-sync", "tokens", "terms", "dpo", "health", "swagger", "graphql", "timezones", "stats", "current-time", "error":
+		return page
+	case "security", "security-policy", "security-thanks", "security-report", "contact", "contact-review", "contact-received", "security-review", "security-received":
+		return page
+	default:
+		return "error"
+	}
 }
 
 func templatePath(base, target string) string {

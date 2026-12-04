@@ -1,0 +1,7 @@
+{{define "nav"}}
+<nav id="main-nav" class="nav-links" aria-label="{{t "nav.main"}}">
+    <a class="nav-link" href="{{path .BaseURL "/"}}"{{if eq .Page "home"}} aria-current="page"{{end}}>{{t "common.home"}}</a>
+    <a class="nav-link" href="{{path .BaseURL "/timezones"}}"{{if eq .Page "timezones"}} aria-current="page"{{end}}>{{t "common.timezones"}}</a>
+    <a class="nav-link" href="{{path .BaseURL "/stats"}}"{{if or (eq .Page "stats") (eq .Page "current-time")}} aria-current="page"{{end}}>{{t "common.statistics"}}</a>
+</nav>
+{{end}}

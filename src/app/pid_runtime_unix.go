@@ -36,6 +36,10 @@ func preparePIDFile(runtimeConfig Config, pidEnabled bool, dataDir string) (stri
 	if err != nil {
 		return "", nil, err
 	}
+	pidPath, err = paths.ResolveOwnedPath(pidPath, false, true)
+	if err != nil {
+		return "", nil, fmt.Errorf("resolve PID file target: %w", err)
+	}
 	directoryMode := os.FileMode(0755)
 	if os.Geteuid() != 0 {
 		directoryMode = 0700

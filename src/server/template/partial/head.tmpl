@@ -1,0 +1,40 @@
+{{define "head"}}
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="build-stamp" content="{{.AssetStamp}}">
+    <meta name="base-url" content="{{.BaseURL}}">
+    {{if .PublicOffline}}<meta name="offline-variant" content="{{.OfflineVariant}}">{{end}}
+    <meta name="offline-strings-cache" content="timezones-offline-strings">
+    <meta name="offline-title" content="{{t "offline.title"}}">
+    <meta name="offline-heading" content="{{t "offline.heading"}}">
+    <meta name="offline-message" content="{{t "offline.message"}}">
+    <meta name="offline-unavailable-title" content="{{t "offline.unavailable_title"}}">
+    <meta name="offline-unavailable-heading" content="{{t "offline.unavailable_heading"}}">
+    <meta name="offline-unavailable-message" content="{{t "offline.unavailable_message"}}">
+    <meta name="offline-reload" content="{{t "offline.reload"}}">
+    <title>{{if eq .Page "health"}}{{.Health.Project.Name}} - {{.Title}}{{else if .Title}}{{.Title}}{{if ne .Title .AppName}}{{.TitleSeparator}}{{.AppName}}{{end}}{{else}}{{.AppName}}{{end}}</title>
+    <meta name="description" content="{{if .Description}}{{.Description}}{{else}}{{.AppDescription}}{{end}}">
+    <link rel="canonical" href="{{.CanonicalURL}}">
+    {{if .NoIndex}}<meta name="robots" content="noindex,nofollow">{{end}}
+    {{if .OpenGraphEnabled}}
+    <meta property="og:title" content="{{if .Title}}{{.Title}}{{else}}{{.AppName}}{{end}}">
+    <meta property="og:description" content="{{if .Description}}{{.Description}}{{else}}{{.AppDescription}}{{end}}">
+    <meta property="og:type" content="{{.OpenGraphType}}">
+    <meta property="og:url" content="{{.CanonicalURL}}">
+    <meta property="og:site_name" content="{{if .OpenGraphSiteName}}{{.OpenGraphSiteName}}{{else}}{{.AppName}}{{end}}">
+    {{end}}
+    {{if .TwitterEnabled}}
+    <meta name="twitter:card" content="{{.TwitterCard}}">
+    {{if .TwitterCreator}}<meta name="twitter:creator" content="{{.TwitterCreator}}">{{end}}
+    <meta name="twitter:title" content="{{if .Title}}{{.Title}}{{else}}{{.AppName}}{{end}}">
+    <meta name="twitter:description" content="{{if .Description}}{{.Description}}{{else}}{{.AppDescription}}{{end}}">
+    {{end}}
+    <link rel="stylesheet" href="{{path .BaseURL "/static/css/common.css"}}?v={{.AssetStamp}}">
+    <link rel="stylesheet" href="{{path .BaseURL "/static/css/runtime.css"}}?v={{.RuntimeCSSStamp}}">
+    <link rel="stylesheet" href="{{path .BaseURL "/static/css/components.css"}}?v={{.AssetStamp}}">
+    <link rel="stylesheet" href="{{path .BaseURL "/static/css/public.css"}}?v={{.AssetStamp}}">
+    <link rel="icon" href="{{path .BaseURL "/static/favicon.svg"}}?v={{.AssetStamp}}">
+    <link rel="manifest" href="{{path .BaseURL "/manifest.json"}}?v={{.AssetStamp}}">
+    {{if eq .Page "swagger"}}<link rel="stylesheet" href="{{path .BaseURL "/static/vendor/swagger-ui/swagger-ui.css"}}?v={{.AssetStamp}}"><link rel="stylesheet" href="{{path .BaseURL "/static/css/swagger-theme.css"}}?v={{.SwaggerThemeStamp}}">{{end}}
+    {{if eq .Page "graphql"}}<link rel="stylesheet" href="{{path .BaseURL "/static/css/graphql-theme.css"}}?v={{.GraphQLThemeStamp}}">{{end}}
+{{end}}

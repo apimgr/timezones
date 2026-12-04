@@ -1,0 +1,12 @@
+{{define "confirm_dialog"}}
+<dialog id="confirm-dialog" class="modal" aria-labelledby="confirm-dialog-title">
+    <form method="dialog" class="modal-body">
+        <h2 id="confirm-dialog-title">{{t "common.confirm"}}</h2>
+        <p data-confirm-message></p>
+        <div class="cluster modal-actions">
+            <button class="btn btn-secondary" type="submit" value="cancel">{{t "common.cancel"}}</button>
+            <button class="btn btn-danger" type="submit" value="confirm" data-confirm-accept>{{t "common.confirm"}}</button>
+        </div>
+    </form>
+</dialog>
+{{end}}

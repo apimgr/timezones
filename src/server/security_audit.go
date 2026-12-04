@@ -24,7 +24,8 @@ var securityReportStatusValues = map[string]struct{}{
 // RecordSecurityAuditFileEvent appends a security event to the tamper-evident
 // audit.log and mirrors its metadata into the database audit table.
 func RecordSecurityAuditFileEvent(ctx context.Context, store *database.Store, logsDir string, cfg *config.Config, action, actorName, actorIP, targetType, targetID string, details map[string]string) error {
-	if store == nil || action == "" || targetType == "" {
+	complianceEvent := strings.HasPrefix(action, "compliance.")
+	if (store == nil && !complianceEvent) || action == "" || targetType == "" {
 		return errors.New("invalid security audit event")
 	}
 	encryptionAuditMu.Lock()
@@ -63,8 +64,10 @@ func RecordSecurityAuditFileEvent(ctx context.Context, store *database.Store, lo
 			return err
 		}
 		previous = auditLineHash(line)
-		if err := store.RecordSecurityAuditEvent(ctx, broken.Event, "file", "audit.log", actorIP, map[string]string{"audit_id": brokenID, "reason": chainReason, "line": fmt.Sprint(chainLine)}); err != nil {
-			return fmt.Errorf("mirror audit chain event: %w", err)
+		if store != nil {
+			if err := store.RecordSecurityAuditEvent(ctx, broken.Event, "file", "audit.log", actorIP, map[string]string{"audit_id": brokenID, "reason": chainReason, "line": fmt.Sprint(chainLine)}); err != nil {
+				return fmt.Errorf("mirror audit chain event: %w", err)
+			}
 		}
 	}
 	id, err := newAuditULID(time.Now().UTC())
@@ -75,16 +78,32 @@ func RecordSecurityAuditFileEvent(ctx context.Context, store *database.Store, lo
 	for key, value := range details {
 		eventDetails[key] = value
 	}
-	if actorName != "" {
+	if actorName != "" && !complianceEvent {
 		eventDetails["os_user"] = actorName
 	}
 	eventDetails["audit_id"] = id
+	actorType, category := "operator", "security"
+	if complianceEvent {
+		category = "compliance"
+		actorType = "anonymous"
+		if actorName != "" {
+			actorType = "owner"
+		}
+	}
+	actor := map[string]string{"type": actorType, "ip": actorIP}
+	if actorName != "" {
+		actor["id"] = actorName
+	}
+	source := "cli"
+	if complianceEvent {
+		source = "web"
+	}
 	event := encryptionAuditEvent{
 		ID: id, Time: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), Event: action,
-		Category: "security", Severity: "info",
-		Actor:   map[string]string{"type": "operator", "id": actorName, "ip": actorIP},
+		Category: category, Severity: "info",
+		Actor:   actor,
 		Target:  map[string]string{"type": targetType, "id": targetID},
-		Details: eventDetails, Result: "success", Source: "cli", Previous: previous,
+		Details: eventDetails, Result: "success", Source: source, Previous: previous,
 	}
 	line, err := json.Marshal(event)
 	if err != nil {
@@ -93,8 +112,10 @@ func RecordSecurityAuditFileEvent(ctx context.Context, store *database.Store, lo
 	if err := appendEncryptionAuditLine(path, mode, owner, group, line, cfg); err != nil {
 		return fmt.Errorf("append audit event: %w", err)
 	}
-	if err := store.RecordSecurityAuditEvent(ctx, action, targetType, targetID, actorIP, eventDetails); err != nil {
-		return fmt.Errorf("mirror audit event: %w", err)
+	if store != nil {
+		if err := store.RecordSecurityAuditEvent(ctx, action, targetType, targetID, actorIP, eventDetails); err != nil {
+			return fmt.Errorf("mirror audit event: %w", err)
+		}
 	}
 	return nil
 }

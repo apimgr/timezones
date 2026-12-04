@@ -23,7 +23,7 @@ envelope.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/v1/` | API name, version, and endpoint entry points |
-| GET | `/api/v1/homepage` | Localized homepage title, description, and section data |
+| GET | `/api/v1/homepage` | Localized homepage title, description, actions, and section data |
 | GET | `/api/v1/timezones` | List records; supports `page`, `limit`, `offset`, and `isdst` |
 | GET | `/api/v1/timezones.json` | Return the bundled JSON dataset |
 | GET | `/api/v1/timezones/search?q={query}` | Search names, descriptions, abbreviations, and IANA identifiers |

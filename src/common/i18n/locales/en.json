@@ -78,7 +78,9 @@
     "edit": "Edit",
     "reveal": "Reveal",
     "revoke": "Revoke",
-    "rotate": "Rotate"
+    "rotate": "Rotate",
+    "confirm": "Confirm",
+    "notifications": "Notifications"
   },
   "nav": {
     "about": "About",
@@ -963,5 +965,15 @@
     "service_install": "Install, enable, and start the service",
     "service_disable": "Stop and disable the service",
     "service_uninstall": "Stop, disable, and remove the service"
+  },
+  "homepage": {
+    "title": "{project_name}",
+    "description": "Welcome to the Timezones reference.",
+    "sections": {}
+  },
+  "update": {
+    "available": "A new version is ready.",
+    "now": "Update now",
+    "later": "Later"
   }
 }

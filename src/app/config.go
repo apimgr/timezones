@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 
@@ -56,6 +57,7 @@ type Config struct {
 	ShowHelp        bool
 	ShowVersion     bool
 	ShowStatus      bool
+	ShowConfig      bool
 	I2P             string
 	TokenDisclosure func(string)
 	GeoIPUpdater    *geoip.Updater
@@ -67,5 +69,12 @@ type Config struct {
 
 // Run starts the application with the supplied context and configuration.
 func Run(ctx context.Context, cfg Config) error {
-	return run(ctx, cfg)
+	for {
+		err := run(ctx, cfg)
+		if !errors.Is(err, errDatabaseRecovered) {
+			return err
+		}
+		cfg.Listener = nil
+		cfg.Ready = nil
+	}
 }

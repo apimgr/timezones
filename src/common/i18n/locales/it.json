@@ -78,7 +78,9 @@
     "edit": "Modifica",
     "reveal": "Mostra",
     "revoke": "Revoca",
-    "rotate": "Ruota"
+    "rotate": "Ruota",
+    "confirm": "Conferma",
+    "notifications": "Notifiche"
   },
   "nav": {
     "about": "Informazioni",
@@ -964,5 +966,15 @@
     "service_install": "Installa, abilita e avvia il servizio",
     "service_disable": "Arresta e disabilita il servizio",
     "service_uninstall": "Arresta, disabilita e rimuovi il servizio"
+  },
+  "homepage": {
+    "title": "{project_name}",
+    "description": "Benvenuto nel riferimento sui fusi orari.",
+    "sections": {}
+  },
+  "update": {
+    "available": "È disponibile una nuova versione.",
+    "now": "Aggiorna ora",
+    "later": "Più tardi"
   }
 }

@@ -9,7 +9,10 @@ import (
 
 // InstallationRotationState returns the previous installation secret and its grace expiry.
 func (s *Store) InstallationRotationState(ctx context.Context) (previous, until, actorIP, reason string, err error) {
+	mirror := s.MirrorEngine()
+	servedLocal := false
 	err = s.Read(ctx, func(readCtx context.Context, db *sql.DB) error {
+		servedLocal = mirror != nil && db == mirror.LocalDB()
 		table := TableName(s.driver, "app_secrets")
 		values := map[string]*string{
 			"installation_secret_previous":          &previous,
@@ -24,6 +27,17 @@ func (s *Store) InstallationRotationState(ctx context.Context) (previous, until,
 		}
 		return nil
 	})
+	if err == nil && servedLocal {
+		for _, value := range []*string{&previous, &until, &actorIP, &reason} {
+			if *value == "" {
+				continue
+			}
+			*value, err = mirror.DecryptSecretValue(*value)
+			if err != nil {
+				return
+			}
+		}
+	}
 	return
 }
 
@@ -39,6 +53,11 @@ func (s *Store) RotateInstallationSecret(ctx context.Context, current, replaceme
 		if err := tx.QueryRowContext(ctx, "SELECT value FROM "+table+" WHERE name='installation_secret'").Scan(&actual); err != nil {
 			return err
 		}
+		decrypted, decryptErr := s.decryptSecretForWrite(actual)
+		if decryptErr != nil {
+			return decryptErr
+		}
+		actual = decrypted
 		if actual != current {
 			return errors.New("installation secret changed during rotation")
 		}

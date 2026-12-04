@@ -1,0 +1,22 @@
+{{define "footer"}}
+    {{if .OperatorFooterConfigured}}{{operatorHTML "footer"}}{{end}}
+    <footer id="main-footer" class="site-footer">
+        {{if and .TorEnabled .TorRunning .OnionAddress}}
+        <p class="footer-onion"><a href="{{path .BaseURL "/server/help#tor-access"}}" aria-label="{{t "overlay.tor_support"}}">{{t "overlay.tor_support"}}</a> <code class="onion-address">{{.OnionAddress}}</code> <button class="copy-btn" type="button" data-copy="{{.OnionAddress}}" data-copied-label="{{t "common.copied"}}" aria-live="polite" aria-label="{{t "common.copy"}}">{{t "common.copy"}}</button></p>
+        {{end}}
+        {{if and .I2PEnabled .I2PRunning .I2PAddress}}
+        <p class="footer-i2p"><a href="{{path .BaseURL "/server/help#i2p-access"}}" aria-label="{{t "overlay.i2p_support"}}">{{t "overlay.i2p_support"}}</a> <code class="i2p-address">{{.I2PAddress}}</code> <button class="copy-btn" type="button" data-copy="{{.I2PAddress}}" data-copied-label="{{t "common.copied"}}" aria-live="polite" aria-label="{{t "common.copy"}}">{{t "common.copy"}}</button></p>
+        {{end}}
+        <nav class="footer-links" aria-label="{{t "nav.footer"}}">
+            <a href="{{path .BaseURL "/server/about"}}">{{t "nav.about"}}</a>
+            <a href="{{path .BaseURL "/server/privacy"}}">{{t "nav.privacy"}}</a>
+            <a href="{{path .BaseURL "/server/terms"}}">{{t "nav.terms"}}</a>
+            <a href="{{path .BaseURL "/server/help"}}">{{t "nav.help"}}</a>
+            <a href="{{path .BaseURL "/server/docs/swagger"}}">{{t "nav.openapi"}}</a>
+            <a href="{{path .BaseURL "/server/preferences"}}">{{t "nav.preferences"}}</a>
+            <a href="{{path .BaseURL "/server/preferences#language"}}" lang="{{.Lang}}">{{.LanguageName}}</a>
+        </nav>
+        <p class="footer-application-branding"><a href="https://github.com/apimgr/timezones" target="_blank" rel="noopener noreferrer">{{t "common.made_with"}}</a> · {{.Version}}</p>
+        <p class="footer-build"><a href="{{path .BaseURL "/server/healthz"}}">{{t "health.last_update"}}: {{.BuildDate}}</a></p>
+    </footer>
+{{end}}

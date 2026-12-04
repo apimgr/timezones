@@ -87,6 +87,11 @@ func SetLegacySecretImporter(importer func(name string, value any) error) {
 func Load(path string) (*Config, error) {
 	mu.Lock()
 	defer mu.Unlock()
+	resolvedPath, resolveErr := paths.ResolveOwnedPath(path, false, false)
+	if resolveErr != nil {
+		return nil, fmt.Errorf("resolve configuration file: %w", resolveErr)
+	}
+	path = resolvedPath
 	if !strings.HasSuffix(path, ".yml") {
 		return nil, fmt.Errorf("configuration path must end in .yml: %s", path)
 	}
@@ -225,6 +230,7 @@ func preserveRestartRequired(previous, next *Config) *Config {
 		newValue, newExists := valueAt(next.Values, prefix)
 		if oldExists && newExists && !reflect.DeepEqual(oldValue, newValue) {
 			setValue(next.Values, prefix, cloneValue(oldValue))
+			preserveValueSources(previous, next, prefix)
 			log.Printf("WARN: configuration change to %s requires a restart; keeping the active value", prefix)
 		}
 	}
@@ -235,7 +241,9 @@ func preserveRestartRequired(previous, next *Config) *Config {
 			log.Printf("WARN: configuration change to %s requires a restart; keeping the active value", path)
 		}
 	}
-	return configFromValues(next.Values, next.Sources)
+	updated := configFromValues(next.Values, next.Sources)
+	updated.ValueSources = cloneValueSources(next.ValueSources)
+	return updated
 }
 
 func preserveConfigPath(previous, next *Config, path string) {
@@ -243,6 +251,18 @@ func preserveConfigPath(previous, next *Config, path string) {
 	newValue, newExists := valueAt(next.Values, path)
 	if oldExists && newExists && !reflect.DeepEqual(oldValue, newValue) {
 		setValue(next.Values, path, cloneValue(oldValue))
+		preserveValueSources(previous, next, path)
+	}
+}
+
+func preserveValueSources(previous, next *Config, path string) {
+	if next.ValueSources == nil {
+		next.ValueSources = map[string]ValueSource{}
+	}
+	for key, source := range previous.ValueSources {
+		if key == path || strings.HasPrefix(key, path+".") {
+			next.ValueSources[key] = source
+		}
 	}
 }
 
@@ -288,6 +308,9 @@ func configValueSource(basePath, dotted string) (string, error) {
 }
 
 func writeConfigValue(path, dotted string, value any) error {
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 && filepath.Base(filepath.Dir(path)) == "server.d" {
+		return fmt.Errorf("configuration source is a read-only symlink: %s", path)
+	}
 	var document yaml.Node
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -392,7 +415,7 @@ func Watch(ctx context.Context, interval time.Duration, callback func(*Config)) 
 
 func loadMerged(path string, firstRun bool) (*Config, error) {
 	values := defaultValues()
-	origins := map[string]sourceInfo{}
+	origins := defaultSourceInfo(values)
 	sources := []string{}
 	base, err := readConfigFile(path)
 	if err != nil {
@@ -455,11 +478,13 @@ func loadMerged(path string, firstRun bool) (*Config, error) {
 			sources = append(sources, secrets)
 		}
 	}
-	values = substituteEnvironment(values)
-	values = applyEnvironmentOverrides(values, path, firstRun)
+	values = substituteEnvironmentWithOrigins(values, origins)
+	values = applyEnvironmentOverrides(values, path, firstRun, origins)
 	values = validateValuesLayered(values, defaultValues(), origins, filepath.Dir(path))
 	secretPath := filepath.Join(filepath.Dir(path), "secrets.yml")
+	beforeGenerated := cloneMap(values)
 	values = generateSecrets(secretPath, values)
+	markChangedSources(beforeGenerated, values, origins, "file", secretPath)
 	values = secureDNSCredentials(secretPath, values, origins)
 	values = secureBackupEncryptionPassword(secretPath, values)
 	values = validateDNSCredentials(values, origins)
@@ -475,7 +500,58 @@ func loadMerged(path string, firstRun bool) (*Config, error) {
 			sources = append(sources, secretPath)
 		}
 	}
-	return configFromValues(values, sources), nil
+	return configFromValues(values, sources, origins), nil
+}
+
+func defaultSourceInfo(values map[string]any) map[string]sourceInfo {
+	origins := map[string]sourceInfo{}
+	var visit func(map[string]any, string)
+	visit = func(current map[string]any, prefix string) {
+		for key, value := range current {
+			path := key
+			if prefix != "" {
+				path = prefix + "." + key
+			}
+			if nested, ok := value.(map[string]any); ok {
+				visit(nested, path)
+				continue
+			}
+			origins[path] = sourceInfo{file: "defaults", stack: []sourceValue{{file: "defaults", value: cloneValue(value)}}}
+		}
+	}
+	visit(values, "")
+	return origins
+}
+
+func setValueSource(origins map[string]sourceInfo, path, source string, value any, line int) {
+	previous := origins[path]
+	stack := append([]sourceValue(nil), previous.stack...)
+	stack = append(stack, sourceValue{file: source, line: line, value: cloneValue(value)})
+	origins[path] = sourceInfo{file: source, line: line, stack: stack}
+}
+
+func markChangedSources(before, after map[string]any, origins map[string]sourceInfo, layer, name string) {
+	var visit func(map[string]any, map[string]any, string)
+	visit = func(oldValues, newValues map[string]any, prefix string) {
+		for key, newValue := range newValues {
+			path := key
+			if prefix != "" {
+				path = prefix + "." + key
+			}
+			oldValue, existed := oldValues[key]
+			newMap, newIsMap := newValue.(map[string]any)
+			oldMap, oldIsMap := oldValue.(map[string]any)
+			if newIsMap && oldIsMap {
+				visit(oldMap, newMap, path)
+				continue
+			}
+			if existed && reflect.DeepEqual(oldValue, newValue) {
+				continue
+			}
+			setValueSource(origins, path, layer+":"+name, newValue, 0)
+		}
+	}
+	visit(before, after, "")
 }
 
 func secureBackupEncryptionPassword(secretPath string, values map[string]any) map[string]any {
@@ -691,8 +767,9 @@ func validateCacheTLSFiles(configDir string, values, defaults map[string]any, or
 	return result
 }
 
-func applyEnvironmentOverrides(values map[string]any, configPath string, firstRun bool) map[string]any {
+func applyEnvironmentOverrides(values map[string]any, configPath string, firstRun bool, origins map[string]sourceInfo) map[string]any {
 	result := cloneMap(values)
+	before := cloneMap(values)
 	if mode, ok := os.LookupEnv("MODE"); ok && mode != "" {
 		setValue(result, "server.mode", mode)
 	}
@@ -768,6 +845,10 @@ func applyEnvironmentOverrides(values map[string]any, configPath string, firstRu
 	}
 	applyDatabaseEnvironment(result, configPath, firstRun)
 	applyCacheEnvironment(result, configPath, firstRun)
+	markChangedSources(before, result, origins, "file", configPath)
+	if mode, ok := os.LookupEnv("MODE"); ok && mode != "" {
+		setValueSource(origins, "server.mode", "env:MODE", mode, 0)
+	}
 	return result
 }
 
@@ -1359,7 +1440,15 @@ func enforcePrivateConfig(path string) error {
 			return err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("private configuration path must not be a symlink: %s", name)
+			resolved, resolveErr := filepath.EvalSymlinks(name)
+			if resolveErr != nil {
+				return fmt.Errorf("resolve private configuration path %s: %w", name, resolveErr)
+			}
+			name = resolved
+			info, err = os.Stat(name)
+			if err != nil {
+				return err
+			}
 		}
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("private configuration path is not a regular file: %s", name)
@@ -1369,24 +1458,57 @@ func enforcePrivateConfig(path string) error {
 		}
 	}
 	dropInDir := activeDropInDir(filepath.Dir(path))
-	if info, err := os.Lstat(dropInDir); err == nil && (info.Mode()&os.ModeSymlink != 0 || !info.IsDir()) {
-		return fmt.Errorf("configuration drop-in path must be a real directory: %s", dropInDir)
+	if info, err := os.Lstat(dropInDir); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		resolved, resolveErr := filepath.EvalSymlinks(dropInDir)
+		if resolveErr != nil {
+			return fmt.Errorf("resolve configuration drop-in directory %s: %w", dropInDir, resolveErr)
+		}
+		dropInDir = resolved
+		info, err = os.Stat(dropInDir)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("configuration drop-in path is not a directory: %s", dropInDir)
+		}
 	}
 	if err := os.Chmod(dropInDir, 0700); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("chmod %s: %w", dropInDir, err)
 	}
-	for _, name := range configFileNames(dropInDir) {
-		resolved, err := resolveDropIn(dropInDir, name)
+	for _, entryPath := range configFileNames(dropInDir) {
+		name := filepath.Base(entryPath)
+		entryInfo, statErr := os.Lstat(entryPath)
+		resolved, err := resolveDropIn(dropInDir, entryPath)
 		if err != nil {
 			log.Printf("WARN: refusing unsafe server.d entry %s: %v", name, err)
+			continue
+		}
+		targetInfo, err := os.Stat(resolved)
+		if err != nil {
+			log.Printf("WARN: refusing unreadable server.d entry %s: %v", name, err)
+			continue
+		}
+		if statErr == nil && entryInfo.Mode()&os.ModeSymlink != 0 {
+			refusedDropInsMu.Lock()
+			refusedDropIns[resolved] = targetInfo.Mode().Perm()&0022 != 0
+			refusedDropInsMu.Unlock()
+			if targetInfo.Mode().Perm()&0022 != 0 {
+				log.Printf("WARN: refusing group or world-writable symlinked drop-in %s", entryPath)
+			} else {
+				log.Printf("WARN: using read-only symlinked drop-in %s", entryPath)
+			}
 			continue
 		}
 		refusedDropInsMu.Lock()
 		delete(refusedDropIns, resolved)
 		if err := os.Chmod(resolved, 0600); err != nil {
-			refusedDropIns[resolved] = true
+			refusedDropIns[resolved] = targetInfo.Mode().Perm()&0022 != 0
 			refusedDropInsMu.Unlock()
-			log.Printf("WARN: refusing drop-in that cannot be secured %s: %v", name, err)
+			if targetInfo.Mode().Perm()&0022 != 0 {
+				log.Printf("WARN: refusing group or world-writable drop-in %s: %v", name, err)
+			} else {
+				log.Printf("WARN: using read-only drop-in %s: %v", name, err)
+			}
 			continue
 		}
 		refusedDropInsMu.Unlock()
@@ -1538,17 +1660,9 @@ func resolveDropIn(dir, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	base, err := filepath.Abs(dir)
-	if err != nil {
-		return "", err
-	}
 	resolved, err = filepath.Abs(resolved)
 	if err != nil {
 		return "", err
-	}
-	relative, err := filepath.Rel(base, resolved)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return "", errors.New("symlink target leaves server.d")
 	}
 	info, err := os.Stat(resolved)
 	if err != nil {
@@ -1616,7 +1730,7 @@ func emptyConfigValueIsMeaningful(path string) bool {
 		return true
 	}
 	switch path {
-	case "server.branding.favicon", "server.branding.logo", "server.geoip.allow_countries", "server.geoip.content_restrictions", "server.geoip.deny_countries", "server.geoip.presets", "server.notifications.email.smtp.host", "server.seo.canonical", "server.seo.og_image", "server.seo.opengraph.site_name", "server.ssl.letsencrypt.domains", "server.tor.contact_email", "server.update.cli_min_version", "web.ui.accent":
+	case "server.port", "server.branding.content.footer.body", "server.branding.favicon", "server.branding.logo", "server.geoip.allow_countries", "server.geoip.content_restrictions", "server.geoip.deny_countries", "server.geoip.presets", "server.logs.audit.group", "server.notifications.email.smtp.host", "server.seo.canonical", "server.seo.og_image", "server.seo.opengraph.site_name", "server.ssl.letsencrypt.domains", "server.tor.binary", "server.tor.contact_email", "server.i2p.binary", "server.update.cli_min_version", "web.ui.accent":
 		return true
 	default:
 		return false
@@ -1719,13 +1833,30 @@ func validateValuesLayered(values, defaults map[string]any, origins map[string]s
 			rejected[path][index] = true
 			reportKey := fmt.Sprintf("%s:%d:%s", origin.file, origin.line, path)
 			if !reported[reportKey] {
-				log.Printf("WARN: invalid configuration value in %s line %d key %s; using the next lower layer", origin.file, origin.line, path)
+				log.Printf("WARN: invalid configuration value for key %s from %s; using the next lower layer", path, describeConfigSource(origin.file, origin.line))
 				reported[reportKey] = true
 			}
 		}
 	}
 	log.Printf("WARN: configuration validation exceeded the fallback limit; using built-in defaults for invalid values")
 	return validateValuesOnce(cloneMap(defaults), defaults, map[string]sourceInfo{})
+}
+
+func describeConfigSource(source string, line int) string {
+	info := configValueSourceInfo(source, line)
+	switch info.Layer {
+	case "environment":
+		return "environment variable " + info.Name
+	case "environment reference":
+		return "environment reference " + info.Name
+	case "flag":
+		return "command-line flag " + info.Name
+	default:
+		if line > 0 {
+			return fmt.Sprintf("%s line %d", info.Name, line)
+		}
+		return info.Name
+	}
 }
 
 func cloneSourceInfoMap(sources map[string]sourceInfo) map[string]sourceInfo {
@@ -1767,6 +1898,8 @@ func validateValuesOnce(values, defaults map[string]any, origins map[string]sour
 	validateString(result, defaults, origins, "server.database.driver", func(value string) bool {
 		return value == "sqlite" || value == "sqlite2" || value == "sqlite3" || value == "libsql" || value == "turso"
 	})
+	validateString(result, defaults, origins, "server.database.cache.sync_interval", validPositiveDuration)
+	validateString(result, defaults, origins, "server.database.cache.max_age", validPositiveDuration)
 	validateString(result, defaults, origins, "server.cache.type", func(value string) bool {
 		return value == "none" || value == "memory" || value == "valkey" || value == "redis"
 	})
@@ -2107,6 +2240,9 @@ func validateEncryptionKey(values, defaults map[string]any, origins map[string]s
 		}
 	}
 	version, ok := mustValueAt(values, "server.security.encryption_key_version").(int)
+	if key == "" && ok && version == 0 {
+		return
+	}
 	if !ok || version < 1 {
 		resetInvalid(values, defaults, origins, "server.security.encryption_key_version")
 	}
@@ -3056,6 +3192,76 @@ func substituteEnvironment(values map[string]any) map[string]any {
 	return visit(result).(map[string]any)
 }
 
+func substituteEnvironmentWithOrigins(values map[string]any, origins map[string]sourceInfo) map[string]any {
+	result := cloneMap(values)
+	var visit func(any, string) any
+	visit = func(value any, prefix string) any {
+		switch typed := value.(type) {
+		case string:
+			used := []string{}
+			resolved := environmentReference.ReplaceAllStringFunc(typed, func(reference string) string {
+				parts := environmentReference.FindStringSubmatch(reference)
+				if variable, exists := os.LookupEnv(parts[1]); exists {
+					used = append(used, parts[1])
+					return variable
+				}
+				return parts[2]
+			})
+			if len(used) == 0 {
+				return resolved
+			}
+			sort.Strings(used)
+			used = compactStrings(used)
+			source := "envref:" + strings.Join(used, ",")
+			origin := origins[prefix]
+			if resolved == "" && !emptyConfigValueIsMeaningful(prefix) {
+				if len(origin.stack) > 1 {
+					previous := origin.stack[len(origin.stack)-2]
+					origin.stack = origin.stack[:len(origin.stack)-1]
+					origin.file, origin.line = previous.file, previous.line
+					origins[prefix] = origin
+					return visit(cloneValue(previous.value), prefix)
+				} else {
+					setValue(result, prefix, resolved)
+				}
+				origins[prefix] = origin
+				return resolved
+			}
+			origin.stack = append(origin.stack, sourceValue{file: source, line: 0, value: resolved})
+			origin.file, origin.line = source, 0
+			origins[prefix] = origin
+			return resolved
+		case map[string]any:
+			for key, nested := range typed {
+				path := key
+				if prefix != "" {
+					path = prefix + "." + key
+				}
+				typed[key] = visit(nested, path)
+			}
+		case []any:
+			for index, nested := range typed {
+				typed[index] = visit(nested, prefix)
+			}
+		}
+		return value
+	}
+	return visit(result, "").(map[string]any)
+}
+
+func compactStrings(values []string) []string {
+	if len(values) < 2 {
+		return values
+	}
+	result := values[:1]
+	for _, value := range values[1:] {
+		if value != result[len(result)-1] {
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
 func migrateLegacyValues(values map[string]any) map[string]any {
 	result := cloneMap(values)
 	move := func(oldPath, newPath string) {
@@ -3267,11 +3473,11 @@ func migrateSchedulerTasks(values map[string]any) {
 
 func activeDropInDir(configDir string) string {
 	current := filepath.Join(configDir, "server.d")
-	if info, err := os.Lstat(current); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+	if info, err := os.Stat(current); err == nil && info.IsDir() {
 		return current
 	}
 	legacy := filepath.Join(configDir, "yaml.d")
-	if info, err := os.Lstat(legacy); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+	if info, err := os.Stat(legacy); err == nil && info.IsDir() {
 		return legacy
 	}
 	return current
@@ -3285,8 +3491,8 @@ func migrateDropInDirectory(path string) error {
 	currentInfo, _ := os.Lstat(current)
 	legacyInfo, legacyErr := os.Lstat(legacy)
 	if currentErr == nil {
-		if !currentInfo.IsDir() || currentInfo.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("server.d must be a real directory")
+		if currentInfo.Mode()&os.ModeSymlink == 0 && !currentInfo.IsDir() {
+			return fmt.Errorf("server.d must be a directory")
 		}
 		if legacyErr == nil {
 			log.Printf("WARN: ignoring legacy yaml.d because server.d exists")
@@ -3296,8 +3502,8 @@ func migrateDropInDirectory(path string) error {
 	if !errors.Is(currentErr, os.ErrNotExist) || legacyErr != nil {
 		return nil
 	}
-	if !legacyInfo.IsDir() || legacyInfo.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("legacy yaml.d must be a real directory")
+	if legacyInfo.Mode()&os.ModeSymlink == 0 && !legacyInfo.IsDir() {
+		return fmt.Errorf("legacy yaml.d must be a directory")
 	}
 	if err := os.Rename(legacy, current); err != nil {
 		log.Printf("WARN: reading legacy yaml.d as server.d: %v", err)
@@ -3330,6 +3536,11 @@ func migrateConfigLayout(path string) error {
 	}
 	changes := []fileChange{}
 	process := func(file string) error {
+		if file != path {
+			if info, linkErr := os.Lstat(file); linkErr == nil && info.Mode()&os.ModeSymlink != 0 {
+				return nil
+			}
+		}
 		if file != path {
 			resolved, resolveErr := resolveDropIn(activeDropInDir(filepath.Dir(path)), file)
 			if resolveErr != nil {
@@ -3414,14 +3625,232 @@ func writeConfigPreservingComments(path string, original []byte, before, after m
 	if len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
 		return errors.New("configuration root must be a mapping")
 	}
+	comments := map[string]yamlComment{}
+	collectLegacyComments(document.Content[0], before, after, "", comments)
 	if err := syncYAMLMapping(document.Content[0], before, after); err != nil {
 		return err
 	}
+	applyLegacyComments(document.Content[0], comments)
 	content, err := yaml.Marshal(&document)
 	if err != nil {
 		return err
 	}
 	return writeAtomic(path, content, 0600)
+}
+
+type yamlComment struct {
+	head string
+	line string
+	foot string
+}
+
+func collectLegacyComments(node *yaml.Node, before, after map[string]any, prefix string, comments map[string]yamlComment) {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return
+	}
+	for index := 0; index+1 < len(node.Content); index += 2 {
+		keyNode, valueNode := node.Content[index], node.Content[index+1]
+		key := keyNode.Value
+		oldValue, existedBefore := before[key]
+		newValue, existsAfter := after[key]
+		path := key
+		if prefix != "" {
+			path = prefix + "." + key
+		}
+		oldMap, oldIsMap := oldValue.(map[string]any)
+		newMap, newIsMap := newValue.(map[string]any)
+		target := legacyCommentTarget(path)
+		if target != "" && (!existsAfter || (newIsMap && len(newMap) == 0)) {
+				mergeLegacyComment(comments, target, keyNode, valueNode)
+			if oldIsMap && valueNode.Kind == yaml.MappingNode {
+				collectRenamedLegacyComments(valueNode, oldMap, path, comments)
+			}
+			continue
+		}
+		if existedBefore && oldIsMap && newIsMap && valueNode.Kind == yaml.MappingNode {
+			collectLegacyComments(valueNode, oldMap, newMap, path, comments)
+		}
+	}
+}
+
+func collectRenamedLegacyComments(node *yaml.Node, before map[string]any, prefix string, comments map[string]yamlComment) {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return
+	}
+	for index := 0; index+1 < len(node.Content); index += 2 {
+		keyNode, valueNode := node.Content[index], node.Content[index+1]
+		path := keyNode.Value
+		if prefix != "" {
+			path = prefix + "." + keyNode.Value
+		}
+		if target := legacyCommentTarget(path); target != "" {
+			mergeLegacyComment(comments, target, keyNode, valueNode)
+		}
+		if nested, ok := before[keyNode.Value].(map[string]any); ok && valueNode.Kind == yaml.MappingNode {
+			collectRenamedLegacyComments(valueNode, nested, path, comments)
+		}
+	}
+}
+
+func mergeLegacyComment(comments map[string]yamlComment, target string, keyNode, valueNode *yaml.Node) {
+	comment := comments[target]
+	if keyNode != nil {
+		comment.head = appendComment(comment.head, keyNode.HeadComment)
+		comment.line = appendComment(comment.line, keyNode.LineComment)
+		comment.foot = appendComment(comment.foot, keyNode.FootComment)
+	}
+	if valueNode != nil {
+		comment.head = appendComment(comment.head, valueNode.HeadComment)
+		comment.line = appendComment(comment.line, valueNode.LineComment)
+		comment.foot = appendComment(comment.foot, valueNode.FootComment)
+	}
+	comments[target] = comment
+}
+
+func appendComment(current, addition string) string {
+	if addition == "" {
+		return current
+	}
+	if current == "" {
+		return addition
+	}
+	return current + "\n" + addition
+}
+
+func applyLegacyComments(root *yaml.Node, comments map[string]yamlComment) {
+	for path, comment := range comments {
+		keyNode := configYAMLKeyNode(root, path)
+		if keyNode == nil {
+			continue
+		}
+		keyNode.HeadComment = appendComment(comment.head, keyNode.HeadComment)
+		keyNode.FootComment = appendComment(keyNode.FootComment, comment.foot)
+		if valueNode := configYAMLValueNode(root, path); valueNode != nil {
+			valueNode.LineComment = appendComment(valueNode.LineComment, comment.line)
+		}
+	}
+}
+
+func configYAMLKeyNode(root *yaml.Node, dotted string) *yaml.Node {
+	node := root
+	parts := strings.Split(dotted, ".")
+	for index, part := range parts {
+		if node == nil || node.Kind != yaml.MappingNode {
+			return nil
+		}
+		for position := 0; position+1 < len(node.Content); position += 2 {
+			if node.Content[position].Value != part {
+				continue
+			}
+			if index == len(parts)-1 {
+				return node.Content[position]
+			}
+			node = node.Content[position+1]
+			break
+		}
+	}
+	return nil
+}
+
+func configYAMLValueNode(root *yaml.Node, dotted string) *yaml.Node {
+	node := root
+	parts := strings.Split(dotted, ".")
+	for index, part := range parts {
+		if node == nil || node.Kind != yaml.MappingNode {
+			return nil
+		}
+		var value *yaml.Node
+		for position := 0; position+1 < len(node.Content); position += 2 {
+			if node.Content[position].Value == part {
+				value = node.Content[position+1]
+				break
+			}
+		}
+		if index == len(parts)-1 {
+			return value
+		}
+		node = value
+	}
+	return nil
+}
+
+func legacyCommentTarget(path string) string {
+	exact := map[string]string{
+		"server.logging.access_format": "server.logs.access.format",
+		"server.logging.level": "server.logs.level",
+		"server.web.cookie_consent.message": "server.privacy.consent.message",
+		"server.web.cookie_consent.policy_url": "server.privacy.consent.policy.url",
+		"server.security_headers.hsts": "web.hsts.enabled",
+		"server.security_headers.hsts_max_age": "web.hsts.max_age_seconds",
+		"server.security_headers.hsts_max_age_seconds": "web.hsts.max_age_seconds",
+		"server.logging": "server.logs",
+		"server.schedule": "server.scheduler.tasks",
+		"server.web": "web",
+		"server.security_headers": "web.headers",
+		"database.type": "server.database.driver",
+		"database.primary.type": "server.database.driver",
+		"server.seo.default_title": "server.branding.title",
+		"server.seo.default_description": "server.branding.description",
+		"server.seo.opengraph.image": "server.seo.og_image",
+		"server.seo.twitter.site": "server.seo.twitter_handle",
+		"server.branding.logo_url": "server.branding.logo",
+		"server.branding.favicon_url": "server.branding.favicon",
+		"server.branding.primary_color": "web.ui.accent",
+		"server.branding.footer_text": "server.branding.content.footer.body",
+		"web.footer.custom_html": "server.branding.content.footer.body",
+		"server.pages.about.content": "server.branding.content.about.body",
+		"server.pages.privacy.content": "server.branding.content.privacy.body",
+		"server.pages.terms.content": "server.branding.content.terms.body",
+		"server.title": "server.branding.title",
+		"server.description": "server.branding.description",
+		"server.admin.email": "server.contact.admin.email",
+		"web.favicon_url": "server.branding.favicon",
+		"web.ui.favicon": "server.branding.favicon",
+		"web.ui.logo": "server.branding.logo",
+		"server.https_port": "server.port",
+		"server.ssl.dns01.provider": "server.ssl.letsencrypt.dns_provider",
+		"server.ssl.letsencrypt.provider": "server.ssl.letsencrypt.dns_provider",
+		"server.ssl.dns01.credentials_encrypted": "server.ssl.letsencrypt.dns_credentials",
+		"server.ssl.letsencrypt.credentials_encrypted": "server.ssl.letsencrypt.dns_credentials",
+	}
+	if target, ok := exact[path]; ok {
+		return target
+	}
+	prefixes := [][2]string{
+		{"server.logging.", "server.logs."},
+		{"server.schedule.", "server.scheduler.tasks."},
+		{"server.web.", "web."},
+		{"server.security.hsts.", "web.hsts."},
+		{"server.security.nel.", "web.headers.nel."},
+		{"server.security.headers.clear_site_data.", "web.headers.clear_site_data."},
+		{"server.security.csrf.", "server.csrf."},
+		{"web.csrf.", "server.csrf."},
+		{"server.security.hsts", "web.hsts"},
+		{"server.security.nel", "web.headers.nel"},
+		{"server.security.headers.clear_site_data", "web.headers.clear_site_data"},
+		{"server.security.csrf", "server.csrf"},
+		{"web.csrf", "server.csrf"},
+		{"server.web", "web"},
+		{"database.primary.", "server.database."},
+		{"database.", "server.database."},
+		{"server.seo.opengraph.", "server.seo."},
+		{"server.branding.", "server.branding."},
+		{"web.ui.", "web.ui."},
+		{"web.", "web."},
+	}
+	for _, pair := range prefixes {
+		if strings.HasPrefix(path, pair[0]) {
+			suffix := strings.TrimPrefix(path, pair[0])
+			if pair[0] == "database." && suffix == "type" {
+				suffix = "driver"
+			}
+			if pair[0] == "server.schedule." {
+				suffix += ".schedule"
+			}
+			return pair[1] + suffix
+		}
+	}
+	return ""
 }
 
 func syncYAMLMapping(node *yaml.Node, before, after map[string]any) error {
@@ -3571,9 +4000,14 @@ func hasURLCredential(value string) bool {
 	return false
 }
 
-func configFromValues(values map[string]any, sources []string) *Config {
+func configFromValues(values map[string]any, sources []string, originMaps ...map[string]sourceInfo) *Config {
 	cloned := cloneMap(values)
 	cfg := &Config{Values: cloned, Sources: append([]string(nil), sources...)}
+	var origins map[string]sourceInfo
+	if len(originMaps) > 0 {
+		origins = originMaps[0]
+	}
+	cfg.ValueSources = valueSourcesFor(cloned, origins)
 	server := mapAt(cloned, "server")
 	cfg.Server.Port = valueString(server["port"])
 	cfg.Server.FQDN = valueString(server["fqdn"])
@@ -3621,6 +4055,55 @@ func configFromValues(values map[string]any, sources []string) *Config {
 	return cfg
 }
 
+func valueSourcesFor(values map[string]any, origins map[string]sourceInfo) map[string]ValueSource {
+	result := defaultValueSources(values)
+	var visit func(map[string]any, string)
+	visit = func(current map[string]any, prefix string) {
+		for key, value := range current {
+			path := key
+			if prefix != "" {
+				path = prefix + "." + key
+			}
+			if nested, ok := value.(map[string]any); ok {
+				visit(nested, path)
+				continue
+			}
+			origin, ok := origins[path]
+			if !ok || origin.file == "" || origin.file == "defaults" {
+				continue
+			}
+			result[path] = configValueSourceInfo(origin.file, origin.line)
+		}
+	}
+	visit(values, "")
+	return result
+}
+
+func configValueSourceInfo(source string, line int) ValueSource {
+	switch {
+	case strings.HasPrefix(source, "env:"):
+		return ValueSource{Layer: "environment", Name: strings.TrimPrefix(source, "env:")}
+	case strings.HasPrefix(source, "envref:"):
+		return ValueSource{Layer: "environment reference", Name: strings.TrimPrefix(source, "envref:")}
+	case strings.HasPrefix(source, "flag:"):
+		return ValueSource{Layer: "flag", Name: strings.TrimPrefix(source, "flag:")}
+	case strings.HasPrefix(source, "file:"):
+		return fileValueSource(strings.TrimPrefix(source, "file:"), line)
+	default:
+		return fileValueSource(source, line)
+	}
+}
+
+func fileValueSource(file string, line int) ValueSource {
+	layer := "file"
+	if filepath.Base(file) == "secrets.yml" {
+		layer = "secrets"
+	} else if filepath.Base(filepath.Dir(file)) == "server.d" {
+		layer = "drop-in"
+	}
+	return ValueSource{Layer: layer, Name: file, Line: line}
+}
+
 func defaultValues() map[string]any {
 	values := map[string]any{
 		"server": map[string]any{
@@ -3629,7 +4112,7 @@ func defaultValues() map[string]any {
 			"api_version": "v1", "baseurl": "/",
 			"pidfile": true, "daemonize": false,
 			"logs":     map[string]any{"level": "info", "access": map[string]any{"format": "apache"}},
-			"database": map[string]any{"driver": "sqlite", "url": "", "token": ""},
+			"database": map[string]any{"driver": "sqlite", "url": "", "token": "", "cache": map[string]any{"path": "", "sync_interval": "30s", "max_age": "1h"}},
 			"cache":    map[string]any{"type": "memory", "url": "", "host": "localhost", "port": 6379, "username": "", "password": "", "db": 0, "tls": false, "tls_skip_verify": true, "tls_ca": "", "tls_cert": "", "tls_key": "", "pool_size": 10, "min_idle": 2, "timeout": "5s", "prefix": "{project_name}:", "ttl": "1h"},
 			"ssl":      map[string]any{"enabled": false, "cert": "", "key": "", "min_version": "TLS1.2", "letsencrypt": map[string]any{"enabled": false, "email": "", "challenge": "http-01", "staging": false, "dns_provider": "", "dns_credentials": map[string]any{}}},
 			"metrics": map[string]any{
@@ -3761,6 +4244,11 @@ func writeYAMLAtomic(path string, value any, header string) error {
 }
 
 func writeAtomic(path string, content []byte, mode os.FileMode) error {
+	resolved, resolveErr := paths.ResolveOwnedPath(path, false, false)
+	if resolveErr != nil {
+		return resolveErr
+	}
+	path = resolved
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err

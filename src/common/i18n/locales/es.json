@@ -78,7 +78,9 @@
     "edit": "Editar",
     "reveal": "Mostrar",
     "revoke": "Revocar",
-    "rotate": "Rotar"
+    "rotate": "Rotar",
+    "confirm": "Confirmar",
+    "notifications": "Notificaciones"
   },
   "nav": {
     "about": "Acerca de",
@@ -963,5 +965,15 @@
     "service_install": "Instalar, habilitar e iniciar el servicio",
     "service_disable": "Detener y deshabilitar el servicio",
     "service_uninstall": "Detener, deshabilitar y eliminar el servicio"
+  },
+  "homepage": {
+    "title": "{project_name}",
+    "description": "Te damos la bienvenida a la referencia de zonas horarias.",
+    "sections": {}
+  },
+  "update": {
+    "available": "Hay una nueva versión disponible.",
+    "now": "Actualizar ahora",
+    "later": "Más tarde"
   }
 }

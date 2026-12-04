@@ -1,0 +1,45 @@
+{{define "banner_dock"}}
+<div class="banner-dock" id="banner-dock" data-update-available="{{t "update.available"}}" data-update-now="{{t "update.now"}}" data-update-later="{{t "update.later"}}">
+    {{if and (and (not .HasConsentCookie) .CSRFToken) (ne .Page "preferences")}}
+    <aside id="cookie-consent" class="cookie-banner" aria-labelledby="cookie-consent-title">
+        <div class="cookie-banner-content">
+            <p class="cookie-message" id="cookie-consent-title">{{.ConsentMessage}} <a class="policy-link" href="{{.ConsentPolicyURL}}">{{.ConsentPolicyText}}</a> <a class="policy-link" href="{{path .BaseURL "/server/privacy#cookie-preferences"}}" data-js-cookie-preferences>{{t "privacy.manage_preferences"}}</a></p>
+            <div class="cookie-buttons">
+                <form method="post" action="{{path .BaseURL "/server/consent"}}">
+                    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                    <input type="hidden" name="choice" value="decline">
+                    <button class="btn btn-secondary btn-sm" type="submit">{{.ConsentDeclineText}}</button>
+                </form>
+                <form method="post" action="{{path .BaseURL "/server/consent"}}">
+                    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                    <input type="hidden" name="choice" value="accept">
+                    <button class="btn btn-primary btn-sm" type="submit">{{.ConsentAcceptText}}</button>
+                </form>
+            </div>
+        </div>
+    </aside>
+    <dialog id="cookie-preferences-modal" class="modal" aria-labelledby="cookie-preferences-title">
+        <form method="post" action="{{path .BaseURL "/server/consent"}}" class="modal-body">
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <input type="hidden" name="choice" value="save">
+            <h2 id="cookie-preferences-title">{{t "privacy.consent_heading"}}</h2>
+            <p>{{t "privacy.essential_cookie"}}</p>
+            <div class="form-group">
+                <label for="consent-preferences">{{t "privacy.preference_cookies"}}</label>
+                <input class="input" id="consent-preferences" name="consent_preferences" type="checkbox" value="on">
+                <p class="form-group-help">{{t "privacy.preferences_cookie"}}</p>
+            </div>
+            <div class="form-group">
+                <label for="consent-analytics">{{t "privacy.analytics_cookies"}}</label>
+                <input class="input" id="consent-analytics" name="consent_analytics" type="checkbox" value="on">
+                <p class="form-group-help">{{t "privacy.analytics_cookie"}}</p>
+            </div>
+            <div class="cluster modal-actions">
+                <button class="btn btn-secondary" type="submit" formmethod="dialog">{{t "common.cancel"}}</button>
+                <button class="btn btn-primary" type="submit">{{t "common.save"}}</button>
+            </div>
+        </form>
+    </dialog>
+    {{end}}
+</div>
+{{end}}

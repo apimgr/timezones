@@ -1,0 +1,12 @@
+{{define "layout_content"}}
+    {{template "header" .}}
+    <main id="main-content" class="site-main{{if eq .Page "home"}} page-home{{end}}">
+        {{if eq .Page "home"}}
+        <div class="container stack">{{template "content" .}}</div>
+        {{else}}
+        <div class="container container-md">{{template "content" .}}</div>
+        {{end}}
+    </main>
+    {{template "footer" .}}
+    {{template "nav_drawer" .}}
+{{end}}

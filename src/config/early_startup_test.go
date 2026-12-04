@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestReadStartupSettingsReadsOnlyMergedStartupKeys(t *testing.T) {
@@ -124,5 +126,38 @@ func TestConfigMigrationPreservesCommentsAndBacksUpOriginalFiles(t *testing.T) {
 	}
 	if !strings.Contains(string(secrets), "# operator secret comment") || !strings.Contains(string(secrets), "token: existing-token") {
 		t.Fatalf("existing secret comment or winning credential changed:\n%s", secrets)
+	}
+}
+
+func TestConfigMigrationMovesRenamedKeyComments(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "server.yml")
+	original := []byte("server:\n  # logging section detail\n  logging:\n    # level explanation\n    level: debug # preserve inline detail\n")
+	if err := os.WriteFile(configPath, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateConfigLayout(configPath); err != nil {
+		t.Fatalf("migrateConfigLayout() error: %v", err)
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		t.Fatalf("parse migrated config: %v", err)
+	}
+	root := document.Content[0]
+	logs := configYAMLKeyNode(root, "server.logs")
+	if logs == nil || !strings.Contains(logs.HeadComment, "logging section detail") {
+		t.Errorf("renamed section comment not attached to server.logs: %#v", logs)
+	}
+	level := configYAMLValueNode(root, "server.logs.level")
+	if level == nil {
+		t.Fatal("migrated server.logs.level is missing")
+	}
+	levelKey := configYAMLKeyNode(root, "server.logs.level")
+	if !strings.Contains(levelKey.HeadComment, "level explanation") || !strings.Contains(level.LineComment, "preserve inline detail") {
+		t.Errorf("renamed key comments were not preserved on server.logs.level: key=%#v value=%#v", levelKey, level)
 	}
 }

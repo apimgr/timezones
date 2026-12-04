@@ -36,6 +36,11 @@ func (s *Store) RotateAutomaticSecret(ctx context.Context, name string, interval
 		if err := tx.QueryRowContext(ctx, "SELECT value,updated_at FROM "+table+" WHERE name=?", name).Scan(&current, &updated); err != nil {
 			return err
 		}
+		decryptedCurrent, decryptErr := s.decryptSecretForWrite(current)
+		if decryptErr != nil {
+			return decryptErr
+		}
+		current = decryptedCurrent
 		updatedAt, parseErr := parseSecretUpdatedAt(updated)
 		if parseErr != nil {
 			return fmt.Errorf("parse %s updated_at: %w", name, parseErr)
@@ -75,6 +80,10 @@ func (s *Store) CleanupAutomaticSecretGrace(ctx context.Context, now time.Time) 
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
+		if err != nil {
+			return err
+		}
+		until, err = s.decryptSecretForWrite(until)
 		if err != nil {
 			return err
 		}

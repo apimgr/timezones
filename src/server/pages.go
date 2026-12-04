@@ -887,6 +887,7 @@ func (s *Server) handlePreferencesSave(w http.ResponseWriter, r *http.Request) {
 
 	preferencesAllowed := readConsent(r).Preferences
 	if r.Form.Get("consent_form") == "1" {
+		previous := readConsent(r)
 		state := consentState{
 			Essential:   true,
 			Preferences: r.Form.Get("consent_preferences") == "on" && configBoolAt(s.config.Values, "server", "privacy", "cookies", "preferences", "enabled"),
@@ -896,6 +897,10 @@ func (s *Server) handlePreferencesSave(w http.ResponseWriter, r *http.Request) {
 		encoded, marshalErr := json.Marshal(state)
 		if marshalErr != nil {
 			s.renderPageError(w, r, http.StatusInternalServerError, "Internal Server Error", "Your preferences could not be saved.")
+			return
+		}
+		if err := s.auditConsentChanges(r, previous, state, "preferences_form"); err != nil {
+			s.renderPageError(w, r, http.StatusServiceUnavailable, "Preferences could not be saved", "Your consent choice could not be recorded. Try again later.")
 			return
 		}
 		setPreferenceCookie(w, r, "cookie_consent", url.PathEscape(string(encoded)), 31536000)
@@ -938,15 +943,22 @@ func (s *Server) handleConsent(w http.ResponseWriter, r *http.Request) {
 		s.renderPageError(w, r, http.StatusForbidden, "Request rejected", "The form expired or could not be validated. Reload the page and try again.")
 		return
 	}
-	accepted := r.Form.Get("choice") == "accept"
-	if !accepted && r.Form.Get("choice") != "decline" {
+	choice := r.Form.Get("choice")
+	if choice != "accept" && choice != "decline" && choice != "save" {
 		redirectSeeOther(w, r, secureRedirectTarget(r))
 		return
 	}
+	previous := readConsent(r)
+	preferences := choice == "accept"
+	analytics := choice == "accept"
+	if choice == "save" {
+		preferences = r.Form.Get("consent_preferences") == "on"
+		analytics = r.Form.Get("consent_analytics") == "on"
+	}
 	state := consentState{
 		Essential:   true,
-		Preferences: accepted && configBoolAt(s.config.Values, "server", "privacy", "cookies", "preferences", "enabled"),
-		Analytics:   accepted && configBoolAt(s.config.Values, "server", "privacy", "cookies", "analytics", "enabled"),
+		Preferences: preferences && configBoolAt(s.config.Values, "server", "privacy", "cookies", "preferences", "enabled"),
+		Analytics:   analytics && configBoolAt(s.config.Values, "server", "privacy", "cookies", "analytics", "enabled"),
 		Timestamp:   time.Now().Unix(),
 	}
 	encoded, err := json.Marshal(state)
@@ -954,8 +966,63 @@ func (s *Server) handleConsent(w http.ResponseWriter, r *http.Request) {
 		s.renderPageError(w, r, http.StatusInternalServerError, "Internal Server Error", "Your cookie choice could not be saved.")
 		return
 	}
+	if err := s.auditConsentChanges(r, previous, state, "consent_form"); err != nil {
+		s.renderPageError(w, r, http.StatusServiceUnavailable, "Consent could not be saved", "Your consent choice could not be recorded. Try again later.")
+		return
+	}
 	setPreferenceCookie(w, r, "cookie_consent", url.PathEscape(string(encoded)), 31536000)
 	redirectSeeOther(w, r, secureRedirectTarget(r))
+}
+
+func (s *Server) auditConsentChanges(r *http.Request, previous, next consentState, source string) error {
+	if s == nil || r == nil {
+		return fmt.Errorf("consent audit is unavailable")
+	}
+	actorID := ""
+	if cookie, err := r.Cookie(ownerTokenCookieName); err == nil && s.db != nil {
+		tokenHash := sha256.Sum256([]byte(cookie.Value))
+		identity, lookupErr := s.db.CheckToken(r.Context(), hex.EncodeToString(tokenHash[:]))
+		if lookupErr == nil && identity.Kind == "primary" {
+			actorID = identity.OwnerID
+		}
+	}
+	actorIP := consentAuditClientIP(r)
+	_, previousWasExplicit := readConsentState(r)
+	policyVersion := configStringAt(s.currentConfig().Values, "server", "privacy", "consent", "policy", "version")
+	values := []struct {
+		name string
+		old  bool
+		new  bool
+	}{
+		{name: "preferences", old: previous.Preferences, new: next.Preferences},
+		{name: "analytics", old: previous.Analytics, new: next.Analytics},
+	}
+	for _, value := range values {
+		if value.old == value.new && previousWasExplicit {
+			continue
+		}
+		details := map[string]string{
+			"consent_type":   value.name,
+			"new_value":      strconv.FormatBool(value.new),
+			"policy_version": policyVersion,
+			"source":         source,
+		}
+		if err := RecordSecurityAuditFileEvent(r.Context(), s.db, s.logsDir, s.currentConfig(), "compliance.consent_updated", actorID, actorIP, "cookie_consent", value.name, details); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func consentAuditClientIP(r *http.Request) string {
+	address := strings.TrimSpace(r.RemoteAddr)
+	if address == "tor" || strings.HasPrefix(address, "tor:") {
+		return address
+	}
+	if parsed, valid := normalizeProxyAddress(address); valid {
+		return parsed.String()
+	}
+	return ""
 }
 
 type pageInfo struct {
@@ -1068,17 +1135,25 @@ func (s *Server) renderInfoPage(w http.ResponseWriter, r *http.Request, page, ti
 }
 
 func allowOfflinePage(data map[string]interface{}, r *http.Request) {
-	if r.Method != http.MethodGet {
+	if r.Method != http.MethodGet || data["Page"] == "privacy" {
 		return
 	}
 	for _, cookie := range r.Cookies() {
-		if strings.Contains(cookie.Name, "_owner_token_") || cookie.Name == "session" || cookie.Name == "session_id" ||
-			cookie.Name == "theme" || cookie.Name == "lang" || cookie.Name == "cookie_consent" || cookie.Name == "ccpa_opt_out" ||
-			strings.HasPrefix(cookie.Name, "timezones_pref_") {
+		if strings.Contains(cookie.Name, "_owner_token_") || cookie.Name == ownerTokenCookieName || cookie.Name == tokenViewCookieName ||
+			cookie.Name == "session" || cookie.Name == "session_id" || strings.HasPrefix(cookie.Name, "timezones_pref_") {
 			return
 		}
 	}
 	data["PublicOffline"] = true
+	theme, _ := data["Theme"].(string)
+	lang, _ := data["Lang"].(string)
+	consent, valid := readConsentState(r)
+	consentValues := "unset"
+	if valid {
+		consentValues = fmt.Sprintf("set:%t:%t:%t", consent.Essential, consent.Preferences, consent.Analytics)
+	}
+	consentHash := sha256.Sum256([]byte(consentValues))
+	data["OfflineVariant"] = theme + "." + lang + "." + hex.EncodeToString(consentHash[:4])
 }
 
 func (s *Server) pageControls(w http.ResponseWriter, r *http.Request) (map[string]interface{}, error) {
@@ -1156,6 +1231,9 @@ func (s *Server) pageControlsMode(w http.ResponseWriter, r *http.Request, includ
 		canonicalBase = strings.TrimRight(s.buildURL(r, ""), "/")
 	}
 	canonicalURL := canonicalBase + r.URL.EscapedPath()
+	_, runtimeStamp := s.runtimeCSS()
+	_, swaggerThemeStamp := s.generatedThemeCSS("swagger-theme.css")
+	_, graphqlThemeStamp := s.generatedThemeCSS("graphql-theme.css")
 	data := map[string]interface{}{
 		"Theme": theme, "ThemeLabel": i18n.TranslateFormat(lang, "theme.switch", map[string]string{"theme": themeName}),
 		"NextTheme": nextTheme(theme), "CSRFToken": csrfToken,
@@ -1171,6 +1249,11 @@ func (s *Server) pageControlsMode(w http.ResponseWriter, r *http.Request, includ
 		"TwitterCard":       configStringAt(s.config.Values, "server", "seo", "twitter", "card"),
 		"TwitterCreator":    configStringAt(s.config.Values, "server", "seo", "twitter", "creator"),
 		"AssetStamp":        s.assetStamp(),
+		"RuntimeCSSStamp":   runtimeStamp,
+		"SwaggerThemeStamp": swaggerThemeStamp,
+		"GraphQLThemeStamp": graphqlThemeStamp,
+		"ToastDuration":     configIntAt(s.currentConfig().Values, "server", "notifications", "webui", "duration"),
+		"ToastWarningDuration": configIntAt(s.currentConfig().Values, "server", "notifications", "webui", "warning_duration"),
 		"Version":           s.version, "BuildDate": formatOperatorBuildDate(s.buildDate),
 		"HasConsentCookie": hasConsent, "ConsentMessage": message,
 		"ConsentPolicyURL": policyURL, "ConsentPolicyText": policyText,

@@ -137,6 +137,45 @@ func TestLoad(t *testing.T) {
 	})
 }
 
+func TestSymlinkedDropInIsReadOnlyAndLoaded(t *testing.T) {
+	resetGlobalState(t)
+	root := t.TempDir()
+	configDir := filepath.Join(root, "config")
+	if err := os.MkdirAll(filepath.Join(configDir, "server.d"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(configDir, "server.yml")
+	if err := os.WriteFile(path, []byte("server:\n  port: '8080'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "external.yml")
+	if err := os.WriteFile(target, []byte("server:\n  port: '8081'\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(configDir, "server.d", "20-external.yml")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() with symlinked drop-in: %v", err)
+	}
+	if cfg.Server.Port != "8081" {
+		t.Fatalf("effective port = %q, want symlinked drop-in value", cfg.Server.Port)
+	}
+	cfg.Server.Port = "8082"
+	if err := Save(); err == nil || !strings.Contains(err.Error(), "read-only symlink") {
+		t.Fatalf("Save() error = %v, want read-only symlink error", err)
+	}
+	contents, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(contents) != "server:\n  port: '8081'\n" {
+		t.Fatalf("external drop-in was modified: %s", contents)
+	}
+}
+
 // TestGet covers the nil-current fallback and the loaded-current passthrough.
 func TestGet(t *testing.T) {
 	t.Run("nil current returns default", func(t *testing.T) {
@@ -335,6 +374,49 @@ func TestMergedConfigurationLayers(t *testing.T) {
 	}
 }
 
+func TestEnvironmentOverrideRecordsSourceAndSkipsShadowedValidation(t *testing.T) {
+	resetGlobalState(t)
+	t.Setenv("MODE", "debug")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(path, []byte("server:\n  mode: invalid-mode\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	previousOutput := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previousOutput) })
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.Mode != "debug" {
+		t.Fatalf("mode = %q, want MODE override", cfg.Server.Mode)
+	}
+	if got := cfg.ValueSources["server.mode"]; got.Layer != "environment" || got.Name != "MODE" {
+		t.Errorf("mode source = %#v, want environment MODE", got)
+	}
+	if strings.Contains(logs.String(), "invalid configuration value in "+path) && strings.Contains(logs.String(), "key server.mode") {
+		t.Errorf("shadowed file value was validated: %s", logs.String())
+	}
+}
+
+func TestRuntimeOverrideAndDiagnosticSettingsMaskSecrets(t *testing.T) {
+	cfg := DefaultConfig()
+	setValue(cfg.Values, "server.token", "adm_sensitive-value")
+	setValue(cfg.Values, "server.database.url", "libsql://user:password@example.test/db")
+	cfg = ApplyRuntimeOverride(cfg, "server.mode", "debug", ValueSource{Layer: "flag", Name: "--mode"})
+	settings := cfg.DiagnosticSettings()
+	if got := settings["server.mode"].Source; got.Layer != "flag" || got.Name != "--mode" {
+		t.Errorf("mode source = %#v, want --mode flag", got)
+	}
+	for _, key := range []string{"server.token", "server.database.url"} {
+		if got := settings[key].Value; got != "********" {
+			t.Errorf("diagnostic value %s = %#v, want masked", key, got)
+		}
+	}
+}
+
 func TestInvalidHigherLayersFallBackToValidLowerLayer(t *testing.T) {
 	resetGlobalState(t)
 	dir := t.TempDir()
@@ -365,13 +447,21 @@ func TestEmptyValuesFallThroughUnlessTheirDefinitionAssignsMeaning(t *testing.T)
 	defaults := defaultValues()
 	base := map[string]any{"server": map[string]any{
 		"mode":  "debug",
+		"port":  "8080",
 		"seo":   map[string]any{"canonical": "https://example.org"},
 		"geoip": map[string]any{"allow_countries": []any{"US"}},
+		"update": map[string]any{"cli_min_version": "1.2.3"},
+		"logs": map[string]any{"audit": map[string]any{"group": "wheel"}},
+		"tor": map[string]any{"binary": "/usr/bin/tor"},
 	}}
 	overlay := map[string]any{"server": map[string]any{
 		"mode":  "",
+		"port":  "",
 		"seo":   map[string]any{"canonical": ""},
 		"geoip": map[string]any{"allow_countries": []any{}},
+		"update": map[string]any{"cli_min_version": ""},
+		"logs": map[string]any{"audit": map[string]any{"group": ""}},
+		"tor": map[string]any{"binary": ""},
 	}}
 	origins := map[string]sourceInfo{}
 	values := mergeValues(defaults, base, defaults, "", origins, nil, "server.yml")
@@ -381,6 +471,18 @@ func TestEmptyValuesFallThroughUnlessTheirDefinitionAssignsMeaning(t *testing.T)
 	}
 	if got := nestedString(values, "server.seo.canonical"); got != "" {
 		t.Fatalf("empty canonical URL = %q, want explicit empty value", got)
+	}
+	if got := nestedString(values, "server.port"); got != "" {
+		t.Fatalf("empty port = %q, want explicit empty value", got)
+	}
+	if got := nestedString(values, "server.update.cli_min_version"); got != "" {
+		t.Fatalf("empty CLI minimum = %q, want explicit empty value", got)
+	}
+	if got := nestedString(values, "server.logs.audit.group"); got != "" {
+		t.Fatalf("empty audit group = %q, want explicit empty value", got)
+	}
+	if got := nestedString(values, "server.tor.binary"); got != "" {
+		t.Fatalf("empty Tor binary = %q, want explicit empty value", got)
 	}
 	if got := stringSliceAt(values, "server.geoip.allow_countries"); len(got) != 0 {
 		t.Fatalf("empty GeoIP allow list = %v, want an explicit empty list", got)

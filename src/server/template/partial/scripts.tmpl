@@ -1,0 +1,6 @@
+{{define "scripts"}}
+    <script src="{{path .BaseURL "/static/js/i18n.js"}}?v={{.AssetStamp}}" defer></script>
+    <script src="{{path .BaseURL "/static/js/main.js"}}?v={{.AssetStamp}}" defer></script>
+    {{if eq .Page "graphql"}}<script src="{{path .BaseURL "/static/js/graphql.js"}}?v={{.AssetStamp}}" defer></script>{{end}}
+    {{if eq .Page "swagger"}}<script src="{{path .BaseURL "/static/vendor/swagger-ui/swagger-ui-standalone-preset.js"}}?v={{.AssetStamp}}" defer></script><script src="{{path .BaseURL "/static/vendor/swagger-ui/swagger-ui-bundle.js"}}?v={{.AssetStamp}}" defer></script><script src="{{path .BaseURL "/static/js/swagger.js"}}?v={{.AssetStamp}}" defer></script>{{end}}
+{{end}}

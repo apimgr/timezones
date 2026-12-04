@@ -1,0 +1,10 @@
+{{define "header"}}
+    <input class="nav-checkbox" type="checkbox" id="nav-toggle" aria-label="{{t "nav.toggle"}}">
+    <header class="site-header" id="main-header">
+        <a class="site-brand" href="{{path .BaseURL "/"}}">{{.AppName}}</a>
+        {{template "nav" .}}
+        <label class="nav-toggle" for="nav-toggle" aria-label="{{t "nav.toggle"}}" aria-controls="nav-panel" aria-expanded="false">☰</label>
+        {{template "actions_guest" .}}
+        {{operatorHTML "header"}}
+    </header>
+{{end}}

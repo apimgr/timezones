@@ -32,13 +32,19 @@ type SecurityThanksEntry struct {
 // GetSecret retrieves one application secret by its canonical key.
 func (s *Store) GetSecret(ctx context.Context, name string) (string, error) {
 	var value string
+	mirror := s.MirrorEngine()
+	servedLocal := false
 	err := s.Read(ctx, func(readCtx context.Context, db *sql.DB) error {
+		servedLocal = mirror != nil && db == mirror.LocalDB()
 		err := db.QueryRowContext(readCtx, "SELECT value FROM "+TableName(s.driver, "app_secrets")+" WHERE name=?", name).Scan(&value)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSecretNotFound
 		}
 		return err
 	})
+	if err == nil && servedLocal {
+		value, err = mirror.DecryptSecretValue(value)
+	}
 	return value, err
 }
 

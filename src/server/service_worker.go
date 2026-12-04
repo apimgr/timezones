@@ -19,6 +19,7 @@ const PRECACHE_ASSETS = [
   BASE_URL + '/static/images/icon.svg?v={{asset_stamp}}'
 ];
 const NAV_TIMEOUT_MS = 8000;
+let currentVariant = '';
 const DEFAULT_STRINGS = {
   lang: 'en',
   dir: 'ltr',
@@ -47,7 +48,46 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('message', event => {
   if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
+  if (event.data?.type === 'OFFLINE_VARIANT' && typeof event.data.variant === 'string' && /^[a-z0-9_-]+\.[a-z0-9-]+\.[a-f0-9]{8}$/.test(event.data.variant)) {
+    currentVariant = event.data.variant;
+    event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(
+      new URL('/__offline/current-variant', self.location.origin),
+      new Response(currentVariant, { headers: { 'Content-Type': 'text/plain' } })
+    )).catch(() => {}));
+  }
 });
+
+function offlineKey(variant, url) {
+  return new Request(new URL('/__offline/' + variant + url.pathname + url.search, self.location.origin));
+}
+
+function offlineCopy(response) {
+  const headers = new Headers(response.headers);
+  headers.delete('Vary');
+  return new Response(response.clone().body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers
+  });
+}
+
+async function deleteOfflinePath(url) {
+  const cache = await caches.open(CACHE_NAME);
+  const keys = await cache.keys();
+  const suffix = url.pathname + url.search;
+  await Promise.all(keys.filter(key => {
+    const cachedURL = new URL(key.url);
+    return cachedURL.pathname.startsWith('/__offline/') && (cachedURL.pathname + cachedURL.search).endsWith(suffix);
+  }).map(key => cache.delete(key)));
+}
+
+async function getOfflineVariant() {
+  if (currentVariant) return currentVariant;
+  const cache = await caches.open(CACHE_NAME);
+  const stored = await cache.match(new URL('/__offline/current-variant', self.location.origin));
+  const variant = stored ? await stored.text() : '';
+  return /^[a-z0-9_-]+\.[a-z0-9-]+\.[a-f0-9]{8}$/.test(variant) ? variant : '';
+}
 
 function withTimeout(promise, milliseconds) {
   return new Promise((resolve, reject) => {
@@ -112,24 +152,41 @@ self.addEventListener('fetch', event => {
     event.respondWith(
       fetchNavigation(request)
         .then(response => {
-          if (response.redirected) throw new Error('navigation redirected');
-          if (response.ok && !response.redirected && response.headers.get('X-Offline-Cache') === 'public') {
-            const copy = response.clone();
-            event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(request, copy)).catch(() => {}));
+          if (response.redirected) {
+            event.waitUntil(deleteOfflinePath(url).catch(() => {}));
+            return response;
+          }
+          const variant = response.headers.get('X-Offline-Variant') || '';
+          if (response.ok && !response.redirected && response.headers.get('X-Offline-Cache') === 'public' && variant) {
+            const copy = offlineCopy(response);
+            event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(offlineKey(variant, url), copy)).catch(() => {}));
           } else {
-            event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.delete(request)).catch(() => {}));
+            event.waitUntil(deleteOfflinePath(url).catch(() => {}));
           }
           return response;
         })
         .catch(async () => {
           try {
-            const cached = await caches.match(request);
+            const variant = await getOfflineVariant();
+            const cached = variant ? await (await caches.open(CACHE_NAME)).match(offlineKey(variant, url)) : undefined;
             if (cached) return cached;
           } catch (_) {
             // A cache failure must still lead to the synthesized offline response.
           }
           return offlineFallbackResponse(url);
         })
+    );
+    return;
+  }
+
+  if (path === '/static/css/runtime.css' || path === '/static/css/swagger-theme.css' || path === '/static/css/graphql-theme.css') {
+    event.respondWith(
+      fetch(request).then(response => {
+        if (response.ok && !response.redirected) {
+          event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(request, response.clone())).catch(() => {}));
+        }
+        return response;
+      }).catch(async () => (await caches.match(request)) || new Response('', { status: 504, statusText: 'Gateway Timeout' }))
     );
     return;
   }

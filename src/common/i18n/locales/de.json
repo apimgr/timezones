@@ -78,7 +78,9 @@
     "edit": "Bearbeiten",
     "reveal": "Anzeigen",
     "revoke": "Widerrufen",
-    "rotate": "Rotieren"
+    "rotate": "Rotieren",
+    "confirm": "Bestätigen",
+    "notifications": "Benachrichtigungen"
   },
   "nav": {
     "about": "Über uns",
@@ -963,5 +965,15 @@
     "service_install": "Dienst installieren, aktivieren und starten",
     "service_disable": "Dienst stoppen und deaktivieren",
     "service_uninstall": "Dienst stoppen, deaktivieren und entfernen"
+  },
+  "homepage": {
+    "title": "{project_name}",
+    "description": "Willkommen bei der Zeitzonenreferenz.",
+    "sections": {}
+  },
+  "update": {
+    "available": "Eine neue Version ist verfügbar.",
+    "now": "Jetzt aktualisieren",
+    "later": "Später"
   }
 }

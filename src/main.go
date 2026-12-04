@@ -25,6 +25,7 @@ func main() {
 }
 
 func parseConfig(args []string) (app.Config, error) {
+	args = normalizeConfigOutputFlag(args)
 	if err := validateFlagPrefixes(args); err != nil {
 		return app.Config{}, err
 	}
@@ -42,6 +43,7 @@ func parseConfig(args []string) (app.Config, error) {
 	showVersion := flags.Bool("version", false, "Show version information")
 	flags.BoolVar(showVersion, "v", false, "Show version information")
 	showStatus := flags.Bool("status", false, "Show server status (for health checks)")
+	showConfig := flags.Bool("show-config", false, "Print merged configuration with source labels (secrets masked)")
 	showHelp := flags.Bool("help", false, "Show help message")
 	flags.BoolVar(showHelp, "h", false, "Show help message")
 	var i2p optionalStringFlag
@@ -100,9 +102,22 @@ func parseConfig(args []string) (app.Config, error) {
 		ShowHelp:      *showHelp,
 		ShowVersion:   *showVersion,
 		ShowStatus:    *showStatus,
+		ShowConfig:    *showConfig,
 		I2P:           string(i2p),
 	}
 	return cfg, nil
+}
+
+func normalizeConfigOutputFlag(args []string) []string {
+	result := make([]string, 0, len(args))
+	for index, argument := range args {
+		if argument == "--config" && (index+1 == len(args) || strings.HasPrefix(args[index+1], "-")) {
+			result = append(result, "--show-config")
+			continue
+		}
+		result = append(result, argument)
+	}
+	return result
 }
 
 func validateFlagPrefixes(args []string) error {

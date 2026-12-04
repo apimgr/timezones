@@ -1,0 +1,24 @@
+{{define "home"}}
+<header class="page-header text-center">
+    <h1 class="page-title">{{.Homepage.Title}}</h1>
+    <p class="page-lead">{{.Homepage.Description}}</p>
+</header>
+{{range $section := .Homepage.Sections}}
+<section class="section-card stack" id="homepage-section-{{.ID}}" aria-labelledby="homepage-section-title-{{.ID}}">
+    <h2 id="homepage-section-title-{{.ID}}">{{.Title}}</h2>
+    {{if .Description}}<p class="text-muted">{{.Description}}</p>{{end}}
+    {{if .Items}}
+    <ul class="hub-list grid">
+        {{range .Items}}
+        <li class="hub-item">
+            <a class="hub-link" id="homepage-item-{{$section.ID}}-{{.ID}}" href="{{.URL}}">
+                <span class="hub-title">{{.Label}}</span>
+                <span class="hub-desc">{{.Description}}</span>
+            </a>
+        </li>
+        {{end}}
+    </ul>
+    {{end}}
+</section>
+{{end}}
+{{end}}

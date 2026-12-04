@@ -16,6 +16,104 @@ type Config struct {
 	WebSecurity WebSecurityConfig `yaml:"web-security"`
 	Values      map[string]any    `yaml:"-"`
 	Sources     []string          `yaml:"-"`
+	ValueSources map[string]ValueSource `yaml:"-"`
+}
+
+// ValueSource identifies the layer supplying one effective configuration key.
+// It intentionally contains no value, so secret values cannot leak through
+// provenance diagnostics.
+type ValueSource struct {
+	Layer string `json:"layer"`
+	Name  string `json:"name,omitempty"`
+	Line  int    `json:"line,omitempty"`
+}
+
+// DiagnosticSetting pairs a configuration value with its effective source.
+type DiagnosticSetting struct {
+	Value  any         `json:"value"`
+	Source ValueSource `json:"source"`
+}
+
+// ApplyRuntimeOverride returns a copy with a validated command-line override
+// and records its source without changing the source configuration files.
+func ApplyRuntimeOverride(cfg *Config, key string, value any, source ValueSource) *Config {
+	if cfg == nil {
+		cfg = DefaultConfig()
+	}
+	values := cloneMap(cfg.Values)
+	setValue(values, key, cloneValue(value))
+	result := configFromValues(values, cfg.Sources)
+	result.ValueSources = cloneValueSources(cfg.ValueSources)
+	if result.ValueSources == nil {
+		result.ValueSources = defaultValueSources(values)
+	}
+	result.ValueSources[key] = source
+	return result
+}
+
+// DiagnosticSettings returns flattened values and effective sources. Secret
+// keys and credential-bearing connection URLs are fully masked.
+func (c *Config) DiagnosticSettings() map[string]DiagnosticSetting {
+	result := map[string]DiagnosticSetting{}
+	if c == nil {
+		c = DefaultConfig()
+	}
+	var visit func(map[string]any, string)
+	visit = func(values map[string]any, prefix string) {
+		for key, value := range values {
+			path := key
+			if prefix != "" {
+				path = prefix + "." + key
+			}
+			if nested, ok := value.(map[string]any); ok {
+				visit(nested, path)
+				continue
+			}
+			if isSecretPath(path, value) {
+				value = "********"
+			} else {
+				value = cloneValue(value)
+			}
+			source, ok := c.ValueSources[path]
+			if !ok {
+				source = ValueSource{Layer: "default", Name: "built-in defaults"}
+			}
+			result[path] = DiagnosticSetting{Value: value, Source: source}
+		}
+	}
+	visit(c.Values, "")
+	return result
+}
+
+func cloneValueSources(sources map[string]ValueSource) map[string]ValueSource {
+	if len(sources) == 0 {
+		return nil
+	}
+	cloned := make(map[string]ValueSource, len(sources))
+	for key, source := range sources {
+		cloned[key] = source
+	}
+	return cloned
+}
+
+func defaultValueSources(values map[string]any) map[string]ValueSource {
+	sources := map[string]ValueSource{}
+	var visit func(map[string]any, string)
+	visit = func(current map[string]any, prefix string) {
+		for key, value := range current {
+			path := key
+			if prefix != "" {
+				path = prefix + "." + key
+			}
+			if nested, ok := value.(map[string]any); ok {
+				visit(nested, path)
+				continue
+			}
+			sources[path] = ValueSource{Layer: "default", Name: "built-in defaults"}
+		}
+	}
+	visit(values, "")
+	return sources
 }
 
 // ServerConfig contains listener settings and common subsystem settings.

@@ -78,7 +78,9 @@
     "edit": "تعديل",
     "reveal": "إظهار",
     "revoke": "إلغاء",
-    "rotate": "تدوير"
+    "rotate": "تدوير",
+    "confirm": "تأكيد",
+    "notifications": "الإشعارات"
   },
   "nav": {
     "about": "حول",
@@ -967,5 +969,15 @@
     "service_install": "تثبيت الخدمة وتمكينها وبدؤها",
     "service_disable": "إيقاف الخدمة وتعطيلها",
     "service_uninstall": "إيقاف الخدمة وتعطيلها وإزالتها"
+  },
+  "homepage": {
+    "title": "{project_name}",
+    "description": "مرحبًا بك في مرجع المناطق الزمنية.",
+    "sections": {}
+  },
+  "update": {
+    "available": "يتوفر إصدار جديد.",
+    "now": "حدّث الآن",
+    "later": "لاحقًا"
   }
 }

@@ -17,7 +17,10 @@ type EncryptedValue struct {
 
 // EncryptionRotationState returns the wrapped previous key and its expiry.
 func (s *Store) EncryptionRotationState(ctx context.Context) (wrapped, until string, err error) {
+	mirror := s.MirrorEngine()
+	servedLocal := false
 	err = s.Read(ctx, func(readCtx context.Context, db *sql.DB) error {
+		servedLocal = mirror != nil && db == mirror.LocalDB()
 		table := TableName(s.driver, "app_secrets")
 		if err := db.QueryRowContext(readCtx, "SELECT value FROM "+table+" WHERE name='encryption_key_previous'").Scan(&wrapped); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -27,18 +30,35 @@ func (s *Store) EncryptionRotationState(ctx context.Context) (wrapped, until str
 		}
 		return db.QueryRowContext(readCtx, "SELECT value FROM "+table+" WHERE name='encryption_key_previous_until'").Scan(&until)
 	})
+	if err == nil && servedLocal && wrapped != "" {
+		wrapped, err = mirror.DecryptSecretValue(wrapped)
+		if err == nil && until != "" {
+			until, err = mirror.DecryptSecretValue(until)
+		}
+	}
 	return
 }
 
 // EncryptionRotationAuditDetails returns the operator metadata persisted with a pending rotation.
 func (s *Store) EncryptionRotationAuditDetails(ctx context.Context) (actorIP, reason string, err error) {
+	mirror := s.MirrorEngine()
+	servedLocal := false
 	err = s.Read(ctx, func(readCtx context.Context, db *sql.DB) error {
+		servedLocal = mirror != nil && db == mirror.LocalDB()
 		table := TableName(s.driver, "app_secrets")
 		if err := db.QueryRowContext(readCtx, "SELECT COALESCE((SELECT value FROM "+table+" WHERE name='encryption_key_rotation_actor_ip'),'')").Scan(&actorIP); err != nil {
 			return err
 		}
 		return db.QueryRowContext(readCtx, "SELECT COALESCE((SELECT value FROM "+table+" WHERE name='encryption_key_rotation_reason'),'')").Scan(&reason)
 	})
+	if err == nil && servedLocal {
+		if actorIP != "" {
+			actorIP, err = mirror.DecryptSecretValue(actorIP)
+		}
+		if err == nil && reason != "" {
+			reason, err = mirror.DecryptSecretValue(reason)
+		}
+	}
 	return
 }
 

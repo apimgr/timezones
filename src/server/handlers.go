@@ -16,6 +16,7 @@ import (
 
 	"github.com/apimgr/timezones/src/common/i18n"
 	"github.com/apimgr/timezones/src/common/theme"
+	"github.com/apimgr/timezones/src/database"
 	"github.com/apimgr/timezones/src/mode"
 	"github.com/apimgr/timezones/src/timezones"
 	"github.com/go-chi/chi/v5"
@@ -45,30 +46,60 @@ type APIErrorResponse struct {
 // handleHome serves the homepage
 func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	lang := requestLanguage(r)
-	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	if len(query) > 128 {
-		s.renderPageError(w, r, http.StatusBadRequest, "Invalid search", "Search query must be at most 128 bytes.")
-		return
-	}
-
-	var results []timezones.Timezone
-	if query != "" {
-		results = s.tzService.Search(query)
-	}
 	data, err := s.pageControls(w, r)
 	if err != nil {
 		s.renderPageError(w, r, http.StatusInternalServerError, "Internal Server Error", "The page could not be prepared.")
 		return
 	}
-	data["Page"], data["Title"] = "home", i18n.Translate(lang, "home.title")
-	data["Version"], data["BuildDate"], data["Commit"] = s.version, s.buildDate, s.commit
-	data["TotalCount"], data["ResultsTitle"] = s.tzService.Count(), i18n.TranslateFormat(lang, "home.results_for", map[string]string{"query": query})
-	data["Query"], data["Results"] = query, results
+	homepage := homepageContract(lang)
+	data["Page"], data["Title"] = "home", homepage.Title
+	data["Homepage"] = homepage
 
 	if err := renderTemplate(w, "base.html", data); err != nil {
 		s.renderPageError(w, r, http.StatusInternalServerError, "Internal Server Error", "The page could not be displayed.")
 		return
 	}
+}
+
+type homepageData struct {
+	Title       string            `json:"title"`
+	Description string            `json:"description"`
+	Actions     []homepageAction  `json:"actions"`
+	Sections    []homepageSection `json:"sections"`
+}
+
+type homepageAction struct {
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	URL     string `json:"url"`
+	Primary bool   `json:"primary"`
+}
+
+type homepageSection struct {
+	ID          string         `json:"id"`
+	Title       string         `json:"title"`
+	Description string         `json:"description"`
+	Items       []homepageItem `json:"items"`
+}
+
+type homepageItem struct {
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	URL         string `json:"url"`
+	Description string `json:"description"`
+}
+
+func homepageContract(lang string) homepageData {
+	return homepageData{
+		Title:       i18n.TranslateFormat(lang, "homepage.title", map[string]string{"project_name": "Timezones"}),
+		Description: i18n.Translate(lang, "homepage.description"),
+		Actions:     []homepageAction{},
+		Sections:    []homepageSection{},
+	}
+}
+
+func (s *Server) handleHomepageAPI(w http.ResponseWriter, r *http.Request) {
+	respondJSON(w, http.StatusOK, APIResponse{OK: true, Data: homepageContract(requestLanguage(r))})
 }
 
 func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {
@@ -119,6 +150,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"geoip": geoIPEnabled,
 		"tor":   map[string]any{"enabled": false, "running": false, "state": "disabled", "status": "disabled", "hostname": ""},
 		"i2p":   map[string]any{"enabled": false, "running": false, "state": "disabled", "status": "disabled", "hostname": "", "provider": "none"},
+	}
+	if s.db != nil && s.db.MirrorEngine() != nil {
+		mirrorStatus := s.db.MirrorStatus()
+		features["database"] = map[string]any{"fallback": mirrorStatus == database.MirrorDegraded || mirrorStatus == database.MirrorReconnecting || mirrorStatus == database.MirrorSyncing}
 	}
 	checks := map[string]string{"database": databaseStatus}
 	checkOrder := []string{"database", "cache", "disk", "scheduler"}
@@ -174,7 +209,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		checkOrder = append(checkOrder, item.Key)
 	}
 	status := "healthy"
-	if databaseStatus != "ok" || checks["disk"] == "error" || criticalDatasetError {
+	if databaseStatus == "error" || checks["disk"] == "error" || criticalDatasetError {
 		status = "unhealthy"
 	} else {
 		for _, state := range checks {
@@ -229,6 +264,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		data["Page"], data["Title"] = "health", i18n.Translate(requestLanguage(r), "health.title")
+		data["HideConfirmDialog"] = true
 		data["Version"], data["TimezoneCount"] = s.version, s.tzService.Count()
 		data["HealthStatus"], data["DatabaseStatus"] = status, databaseStatus
 		data["Health"] = response

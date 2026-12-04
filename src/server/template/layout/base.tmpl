@@ -1,0 +1,12 @@
+{{define "base"}}<!DOCTYPE html>
+<html lang="{{.Lang}}" dir="{{.Direction}}" class="theme-{{.Theme}}">
+<head>{{template "head" .}}</head>
+<body>
+    {{template "skip_links" .}}
+    {{template "banner_dock" .}}
+    {{template "layout_content" .}}
+    {{template "toast" .}}
+    {{if not .HideConfirmDialog}}{{template "confirm_dialog" .}}{{end}}
+    {{template "scripts" .}}
+</body>
+</html>{{end}}

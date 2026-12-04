@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -28,6 +29,172 @@ func TestComparableReleaseVersion(t *testing.T) {
 		if got != test.want {
 			t.Errorf("comparableReleaseVersion(%q) valid = %t, want %t", test.value, got, test.want)
 		}
+	}
+}
+
+func TestPendingServerUpdatePreservesPreviousBinaryAndWritesAttemptMarkers(t *testing.T) {
+	previousVersion := Version
+	Version = "v1.2.3"
+	t.Cleanup(func() { Version = previousVersion })
+	root := projectTempDir(t)
+	dataDir := filepath.Join(root, "data")
+	executable := filepath.Join(root, "timezones")
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(executable, []byte("previous executable"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := preparePendingServerUpdate(executable, "v1.2.4", dataDir)
+	if err != nil {
+		t.Fatalf("prepare pending update: %v", err)
+	}
+	if pending.PreviousVersion != "v1.2.3" || pending.AttemptedVersion != "v1.2.4" || pending.InstallPath != executable {
+		t.Fatalf("unexpected pending update: %+v", pending)
+	}
+	previous, err := os.ReadFile(executable + ".previous")
+	if err != nil || string(previous) != "previous executable" {
+		t.Fatalf("previous executable = %q, %v", previous, err)
+	}
+	record, err := readPendingServerUpdate(executable)
+	if err != nil || record == nil || record.AttemptedVersion != "v1.2.4" {
+		t.Fatalf("pending record = %+v, %v", record, err)
+	}
+	marker := filepath.Join(dataDir, "update", "v1.2.4.attempt")
+	if matches, err := readMatchingUpdateMarker(marker, "v1.2.4"); err != nil || !matches {
+		t.Fatalf("attempt marker valid = %t, %v", matches, err)
+	}
+	if err := cancelPendingServerUpdate(pending); err != nil {
+		t.Fatalf("cancel pending update: %v", err)
+	}
+}
+
+func TestRecoverPendingServerUpdateRollsBackAndLeavesNotice(t *testing.T) {
+	previousVersion := Version
+	Version = "v1.2.3"
+	t.Cleanup(func() { Version = previousVersion })
+	root := projectTempDir(t)
+	dataDir := filepath.Join(root, "data")
+	executable := filepath.Join(root, "timezones")
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(executable, []byte("candidate executable"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	pending := &pendingServerUpdate{PreviousVersion: "v1.2.3", AttemptedVersion: "v1.2.4", InstallPath: executable}
+	encoded, err := json.Marshal(pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(executable+".update-pending.json", encoded, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(executable+".previous", []byte("previous executable"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	updateDir := filepath.Join(dataDir, "update")
+	if err := os.MkdirAll(updateDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(updateDir, "v1.2.4.attempt.consumed"), []byte("v1.2.4\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := recoverPendingServerUpdateAt(executable, dataDir); err == nil || !strings.Contains(err.Error(), "restart to run the restored executable") {
+		t.Fatalf("recover pending update error = %v, want restart request", err)
+	}
+	contents, err := os.ReadFile(executable)
+	if err != nil || string(contents) != "previous executable" {
+		t.Fatalf("restored executable = %q, %v", contents, err)
+	}
+	if _, err := os.Stat(executable + ".update-pending.json"); !os.IsNotExist(err) {
+		t.Fatalf("pending record remains after rollback: %v", err)
+	}
+	notice, noticePath, err := readUpdateRollbackNotice(dataDir)
+	if err != nil || notice == nil || notice.AttemptedVersion != "v1.2.4" || noticePath == "" {
+		t.Fatalf("rollback notice = %+v, %q, %v", notice, noticePath, err)
+	}
+	if err := completeUpdateRollbackNotice(noticePath); err != nil {
+		t.Fatalf("remove delivered rollback notice: %v", err)
+	}
+}
+
+func TestPendingServerUpdateReadinessFinalizesCandidate(t *testing.T) {
+	root := projectTempDir(t)
+	dataDir := filepath.Join(root, "data")
+	executable := filepath.Join(root, "timezones")
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(executable, []byte("candidate executable"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	pending := &pendingServerUpdate{PreviousVersion: "v1.2.3", AttemptedVersion: "v1.2.4", InstallPath: executable}
+	encoded, err := json.Marshal(pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(executable+".update-pending.json", encoded, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(executable+".previous", []byte("previous executable"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	updateDir := filepath.Join(dataDir, "update")
+	if err := os.MkdirAll(updateDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(updateDir, "v1.2.4.ready"), []byte("v1.2.4\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := recoverPendingServerUpdateAt(executable, dataDir); err != nil {
+		t.Fatalf("finalize ready update: %v", err)
+	}
+	for _, path := range []string{executable + ".update-pending.json", executable + ".previous"} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("finalized update file %s remains: %v", filepath.Base(path), err)
+		}
+	}
+}
+
+func TestServerRestartArgumentsRemoveUpdateCommands(t *testing.T) {
+	got := serverRestartArguments([]string{"--data", "/tmp/data", "--update", "yes", "--port", "8080"})
+	want := []string{"--data", "/tmp/data", "--port", "8080"}
+	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("server restart args = %#v, want %#v", got, want)
+	}
+	got = serverRestartArguments([]string{"--maintenance", "update", "yes", "--config", "/tmp/config"})
+	want = []string{"--config", "/tmp/config"}
+	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("maintenance restart args = %#v, want %#v", got, want)
+	}
+}
+
+func TestUpdateAttemptMarkerCanBeConsumedOnlyOnce(t *testing.T) {
+	root := projectTempDir(t)
+	dataDir := filepath.Join(root, "data")
+	updateDir := filepath.Join(dataDir, "update")
+	if err := os.MkdirAll(updateDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	version := "v1.2.4"
+	marker := filepath.Join(updateDir, version+".attempt")
+	if err := os.WriteFile(marker, []byte(version+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	pending := &pendingServerUpdate{AttemptedVersion: version}
+	t.Setenv(updateAttemptEnvironmentName(), version)
+	if !updateAttemptMatches(pending, updateDir) {
+		t.Fatal("matching update-attempt marker was not accepted")
+	}
+	if _, err := os.Stat(filepath.Join(updateDir, version+".attempt.consumed")); err != nil {
+		t.Fatalf("consumed attempt marker is missing: %v", err)
+	}
+	if err := os.Unsetenv(updateAttemptEnvironmentName()); err != nil {
+		t.Fatal(err)
+	}
+	if updateAttemptMatches(pending, updateDir) {
+		t.Fatal("consumed update-attempt marker was replayed")
 	}
 }
 
