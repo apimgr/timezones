@@ -45,7 +45,7 @@ func TestSchedulerMaintenanceHelpers(t *testing.T) {
 	if err := saveSchedulerEnabled(filepath.Dir(filepath.Dir(path)), "database_check", false); err != nil {
 		t.Fatal(err)
 	}
-	config, err := os.ReadFile(filepath.Join(filepath.Dir(filepath.Dir(path)), "yaml.d", "maintenance.yml"))
+	config, err := os.ReadFile(filepath.Join(filepath.Dir(filepath.Dir(path)), "server.yml"))
 	if err != nil || !strings.Contains(string(config), "enabled: false") {
 		t.Fatalf("saved scheduler config = %q, %v", config, err)
 	}

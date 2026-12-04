@@ -50,8 +50,8 @@ BIN_DIR=${BINDIR:-$TEMP_DIR/binaries}
 RELEASE_DIR=$TEMP_DIR/releases
 mkdir -p "$GO_CACHE" "$GO_BUILD" "$BIN_DIR"
 mkdir -p "$TEMP_DIR/runtime/config" "$TEMP_DIR/runtime/data" "$TEMP_DIR/runtime/logs" "$TEMP_DIR/runtime/backup" "$TEMP_DIR/suite/tests/e2e" "$TEMP_DIR/artifacts"
-mkdir -p "$TEMP_DIR/runtime/config/yaml.d"
-cat >"$TEMP_DIR/runtime/config/yaml.d/e2e.yml" <<'EOF'
+mkdir -p "$TEMP_DIR/runtime/config/server.d"
+cat >"$TEMP_DIR/runtime/config/server.d/e2e.yml" <<'EOF'
 server:
   rate_limit:
     read:

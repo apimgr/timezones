@@ -507,21 +507,10 @@ func runMaintenanceSchedulerTask(ctx context.Context, id string, cfg *config.Con
 }
 
 func saveSchedulerEnabled(configDir, taskID string, enabled bool) error {
-	directory := filepath.Join(configDir, "yaml.d")
-	if err := os.MkdirAll(directory, 0700); err != nil {
+	key := "server.scheduler.tasks." + taskID + ".enabled"
+	path, _, document, err := editLayeredConfigFile(configDir, key)
+	if err != nil {
 		return err
-	}
-	path := filepath.Join(directory, "maintenance.yml")
-	document := yaml.Node{Kind: yaml.DocumentNode}
-	if content, err := os.ReadFile(path); err == nil {
-		if err := yaml.Unmarshal(content, &document); err != nil {
-			return err
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	if len(document.Content) == 0 {
-		document.Content = []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}
 	}
 	root := document.Content[0]
 	serverNode, err := ensureYAMLMapping(root, "server")

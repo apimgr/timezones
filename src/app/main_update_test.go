@@ -60,11 +60,11 @@ func TestUpdateBranchConfigurationLifecycle(t *testing.T) {
 	if err != nil || branch != "stable" || gotDir != configDir {
 		t.Fatalf("default update branch = %q, %q, %v", branch, gotDir, err)
 	}
-	maintenancePath := filepath.Join(configDir, "yaml.d", "maintenance.yml")
+	maintenancePath := filepath.Join(configDir, "server.d", "maintenance.yml")
 	if err := os.MkdirAll(filepath.Dir(maintenancePath), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(maintenancePath, []byte("server:\n  port: '8080'\n"), 0600); err != nil {
+	if err := os.WriteFile(maintenancePath, []byte("server:\n  port: '8080'\n  update:\n    branch: stable\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := saveUpdateBranch(configDir, "beta"); err != nil {
@@ -79,7 +79,7 @@ func TestUpdateBranchConfigurationLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(content), "port: '8080'") && !strings.Contains(string(content), "port: \"8080\"") || !strings.Contains(string(content), "branch: beta") {
-		t.Fatalf("saved maintenance config lost existing settings or branch: %s", content)
+		t.Fatalf("saved source drop-in lost existing settings or branch: %s", content)
 	}
 	if err := os.WriteFile(maintenancePath, []byte("server: ["), 0600); err != nil {
 		t.Fatal(err)

@@ -65,7 +65,7 @@ func TestCreateManualBackupCapturesAndVerifiesConfiguredFiles(t *testing.T) {
 	}
 	write("server.yml", "server:\n  mode: production\n")
 	write("secrets.yml", "server:\n  token: synthetic-operator-token\n")
-	write("yaml.d/extra.yml", "server:\n  address: 127.0.0.1\n")
+	write("server.d/extra.yml", "server:\n  address: 127.0.0.1\n")
 	write("assets/logo.svg", "<svg></svg>")
 	write("template/contact.html", "contact template")
 	write("ssl/cert.pem", "test certificate")
@@ -102,7 +102,7 @@ func TestCreateManualBackupCapturesAndVerifiesConfiguredFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open created backup: %v", err)
 	}
-	for _, path := range []string{"server.yml", "secrets.yml", "yaml.d/extra.yml", "assets/logo.svg", "template/contact.html", "ssl/cert.pem", "data/exports/zones.json", "server.db"} {
+	for _, path := range []string{"server.yml", "secrets.yml", "server.d/extra.yml", "assets/logo.svg", "template/contact.html", "ssl/cert.pem", "data/exports/zones.json", "server.db"} {
 		if _, exists := opened.Files[path]; !exists {
 			t.Errorf("backup omitted %s", path)
 		}
@@ -319,11 +319,11 @@ func TestSecureStagingPathRejectsTraversal(t *testing.T) {
 			t.Fatalf("secureStagingPath accepted %q", name)
 		}
 	}
-	got, err := secureStagingPath(root, "yaml.d/settings.yml")
+	got, err := secureStagingPath(root, "server.d/settings.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if filepath.Dir(got) != filepath.Join(root, "yaml.d") {
+	if filepath.Dir(got) != filepath.Join(root, "server.d") {
 		t.Fatalf("unexpected safe path: %s", got)
 	}
 }

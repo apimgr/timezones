@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -113,43 +114,27 @@ func currentUpdateBranch() (string, string, error) {
 	if err != nil {
 		return "", "", fmt.Errorf("invalid config directory: %w", err)
 	}
-	path := filepath.Join(configDir, "yaml.d", "maintenance.yml")
-	content, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	branch, source, err := readLayeredConfigValue(configDir, "server.update.branch")
+	if err != nil {
 		return "", "", fmt.Errorf("read update configuration: %w", err)
 	}
-	var values map[string]any
-	if len(content) > 0 {
-		if err := yaml.Unmarshal(content, &values); err != nil {
-			return "", "", fmt.Errorf("parse update configuration: %w", err)
-		}
-	}
-	branch := nestedConfigString(values, "server", "update", "branch")
 	if branch == "" {
 		branch = "stable"
 	}
 	branch = normalizeUpdateBranch(branch)
 	if branch == "" {
-		return "", "", fmt.Errorf("invalid server.update.branch in %s", path)
+		return "", "", fmt.Errorf("invalid server.update.branch in %s", source)
 	}
 	return branch, configDir, nil
 }
 
 func saveUpdateBranch(configDir, branch string) error {
-	directory := filepath.Join(configDir, "yaml.d")
-	if err := os.MkdirAll(directory, 0700); err != nil {
-		return fmt.Errorf("create maintenance config directory: %w", err)
-	}
-	path := filepath.Join(directory, "maintenance.yml")
-	document := yaml.Node{Kind: yaml.DocumentNode}
-	if content, err := os.ReadFile(path); err == nil {
-		if err := yaml.Unmarshal(content, &document); err != nil {
-			return fmt.Errorf("parse maintenance config: %w", err)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("read maintenance config: %w", err)
+	path, directory, document, err := editLayeredConfigFile(configDir, "server.update.branch")
+	if err != nil {
+		return err
 	}
 	if len(document.Content) == 0 {
+		document.Kind = yaml.DocumentNode
 		document.Content = []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}
 	}
 	root := document.Content[0]
@@ -201,6 +186,108 @@ func saveUpdateBranch(configDir, branch string) error {
 		return fmt.Errorf("save maintenance config: %w", err)
 	}
 	return nil
+}
+
+func readLayeredConfigValue(configDir, key string) (string, string, error) {
+	paths, err := layeredConfigFiles(configDir)
+	if err != nil {
+		return "", "", err
+	}
+	value, source := "", ""
+	for _, path := range paths {
+		content, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", "", err
+		}
+		var document yaml.Node
+		if err := yaml.Unmarshal(content, &document); err != nil {
+			return "", "", err
+		}
+		if len(document.Content) == 0 {
+			continue
+		}
+		serverNode := yamlMappingValue(document.Content[0], "server")
+		if serverNode != nil && serverNode.Kind != yaml.MappingNode {
+			return "", "", errors.New("server configuration must be a mapping")
+		}
+		if node := yamlNodeAtPath(document.Content[0], key); node != nil {
+			if node.Kind == yaml.ScalarNode && node.Tag != "!!null" && node.Value != "" {
+				value, source = node.Value, path
+			}
+		}
+	}
+	return value, source, nil
+}
+
+func editLayeredConfigFile(configDir, key string) (string, string, yaml.Node, error) {
+	_, source, err := readLayeredConfigValue(configDir, key)
+	if err != nil {
+		return "", "", yaml.Node{}, fmt.Errorf("read configuration: %w", err)
+	}
+	if source == "" {
+		source = filepath.Join(configDir, "server.yml")
+	}
+	content, err := os.ReadFile(source)
+	directory := filepath.Dir(source)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", "", yaml.Node{}, err
+	}
+	var document yaml.Node
+	if len(content) > 0 {
+		if err := yaml.Unmarshal(content, &document); err != nil {
+			return "", "", yaml.Node{}, err
+		}
+	}
+	if len(document.Content) == 0 {
+		document.Kind = yaml.DocumentNode
+		document.Content = []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}
+	}
+	if document.Content[0].Kind != yaml.MappingNode {
+		return "", "", yaml.Node{}, errors.New("configuration root must be a mapping")
+	}
+	return source, directory, document, nil
+}
+
+func layeredConfigFiles(configDir string) ([]string, error) {
+	files := []string{filepath.Join(configDir, "server.yml")}
+	dropInDir := filepath.Join(configDir, "server.d")
+	if info, statErr := os.Lstat(dropInDir); statErr == nil && (info.Mode()&os.ModeSymlink != 0 || !info.IsDir()) {
+		return nil, fmt.Errorf("server.d must be a real directory")
+	}
+	entries, err := os.ReadDir(dropInDir)
+	if errors.Is(err, os.ErrNotExist) {
+		legacy := filepath.Join(configDir, "yaml.d")
+		entries, err = os.ReadDir(legacy)
+		if err == nil {
+			dropInDir = legacy
+		}
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	for _, entry := range entries {
+		info, infoErr := entry.Info()
+		if infoErr != nil || !info.Mode().IsRegular() || (filepath.Ext(entry.Name()) != ".yml" && filepath.Ext(entry.Name()) != ".yaml") || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		files = append(files, filepath.Join(dropInDir, entry.Name()))
+	}
+	sort.Strings(files[1:])
+	return files, nil
+}
+
+func yamlNodeAtPath(root *yaml.Node, path string) *yaml.Node {
+	current := root
+	for _, key := range strings.Split(path, ".") {
+		current = yamlMappingValue(current, key)
+		if current == nil {
+			return nil
+		}
+	}
+	return current
 }
 
 func ensureYAMLMapping(parent *yaml.Node, key string) (*yaml.Node, error) {

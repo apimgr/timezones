@@ -170,7 +170,7 @@ check "server runs as the service account after the privilege drop" test "$(stat
 
 echo "=== [$INIT_MODE] Test-only debug endpoint and operator authentication ==="
 OPERATOR_TOKEN=$(awk '/^server:/{in_server=1;next} /^[^[:space:]]/{in_server=0} in_server && /^  token:/{sub(/^  token:[[:space:]]*/, ""); gsub(/["\047]/, ""); print; exit}' "${CONF_ROOT:-/etc/${INTERNAL_ORG}/${INTERNAL_NAME}}/secrets.yml")
-TEST_CONFIG_DIR="/etc/${INTERNAL_ORG}/${INTERNAL_NAME}/yaml.d"
+TEST_CONFIG_DIR="/etc/${INTERNAL_ORG}/${INTERNAL_NAME}/server.d"
 mkdir -p "$TEST_CONFIG_DIR"
 cat >"$TEST_CONFIG_DIR/90-incus-test.yml" <<'EOF'
 server:
@@ -439,11 +439,11 @@ check "status is disabled by default" test "$(overlay i2p status)" = "disabled"
 check "checks.i2p is omitted by default" test "$(healthz_data | jq '(.checks | has("i2p"))')" = "false"
 
 echo "=== [$INIT_MODE] I2P enabled by a drop-in (opt-in, i2pd is installed) ==="
-mkdir -p "${CONF_ROOT}/yaml.d"
-printf 'server:\n  i2p:\n    enabled: true\n    expose: true\n' > "${CONF_ROOT}/yaml.d/50-i2p.yml"
-chown "${INTERNAL_NAME}:${INTERNAL_NAME}" "${CONF_ROOT}/yaml.d" "${CONF_ROOT}/yaml.d/50-i2p.yml"
-chmod 0700 "${CONF_ROOT}/yaml.d"
-chmod 0600 "${CONF_ROOT}/yaml.d/50-i2p.yml"
+mkdir -p "${CONF_ROOT}/server.d"
+printf 'server:\n  i2p:\n    enabled: true\n    expose: true\n' > "${CONF_ROOT}/server.d/50-i2p.yml"
+chown "${INTERNAL_NAME}:${INTERNAL_NAME}" "${CONF_ROOT}/server.d" "${CONF_ROOT}/server.d/50-i2p.yml"
+chmod 0700 "${CONF_ROOT}/server.d"
+chmod 0600 "${CONF_ROOT}/server.d/50-i2p.yml"
 ${SERVER_BINARY} --service restart
 wait_for 60 healthz_up
 check "features.i2p.enabled is true after opting in" test "$(overlay i2p enabled)" = "true"
@@ -478,7 +478,7 @@ check "provider is none" test "$(overlay i2p provider)" = "none"
 check "checks.i2p is omitted" test "$(healthz_data | jq '(.checks | has("i2p"))')" = "false"
 if [ "$I2PD_TARGET" != "$I2PD_COMMAND" ] && [ -e "${I2PD_TARGET}.hidden" ]; then mv "${I2PD_TARGET}.hidden" "$I2PD_TARGET"; fi
 mv "${I2PD_COMMAND}.hidden" "$I2PD_COMMAND"
-rm -f "${CONF_ROOT}/yaml.d/50-i2p.yml"
+rm -f "${CONF_ROOT}/server.d/50-i2p.yml"
 ${SERVER_BINARY} --service restart
 wait_for 60 healthz_up
 

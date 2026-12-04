@@ -307,7 +307,7 @@ func collectBackupFiles(ctx context.Context, cfg *config.Config, configDir, data
 	if err := addFileFromDisk(add, "server.yml", serverConfig, false); err != nil {
 		return nil, err
 	}
-	for _, directory := range []string{"yaml.d", "assets", "template"} {
+	for _, directory := range []string{"server.d", "assets", "template"} {
 		if err := collectDirectory(ctx, add, filepath.Join(configDir, directory), directory); err != nil {
 			return nil, err
 		}
@@ -1846,7 +1846,7 @@ func rewriteExternalTLSPaths(files map[string]backup.File, configDir string) err
 		return nil
 	}
 	for name, file := range files {
-		if name != "server.yml" && !strings.HasPrefix(name, "yaml.d/") {
+		if name != "server.yml" && !strings.HasPrefix(name, "server.d/") {
 			continue
 		}
 		var values map[string]any
@@ -1920,7 +1920,7 @@ func restoreTargets(files map[string]backup.File, manifest backup.Manifest, cfg 
 	for name, file := range files {
 		var target string
 		switch {
-		case name == "server.yml" || name == "secrets.yml" || strings.HasPrefix(name, "yaml.d/") || strings.HasPrefix(name, "assets/") || strings.HasPrefix(name, "template/") || strings.HasPrefix(name, "ssl/") || strings.HasPrefix(name, "security/"):
+		case name == "server.yml" || name == "secrets.yml" || strings.HasPrefix(name, "server.d/") || strings.HasPrefix(name, "assets/") || strings.HasPrefix(name, "template/") || strings.HasPrefix(name, "ssl/") || strings.HasPrefix(name, "security/"):
 			target = filepath.Join(configDir, filepath.FromSlash(name))
 		case strings.HasPrefix(name, "ssl-external/"):
 			parts := strings.Split(filepath.ToSlash(name), "/")
@@ -1945,7 +1945,7 @@ func restoreTargets(files map[string]backup.File, manifest backup.Manifest, cfg 
 		default:
 			return nil, nil, fmt.Errorf("unsupported path in backup: %s", name)
 		}
-		if name == "secrets.yml" || name == "server.yml" || strings.HasPrefix(name, "yaml.d/") || name == "security/pgp.priv.asc.enc" {
+		if name == "secrets.yml" || name == "server.yml" || strings.HasPrefix(name, "server.d/") || name == "security/pgp.priv.asc.enc" {
 			file.Mode = 0600
 		}
 		if target == "" {
@@ -2310,7 +2310,7 @@ func applyRestoreTargets(ctx context.Context, targets map[string]backup.File, de
 
 func restoreDeletedTarget(name, configDir, dataDir string) (string, error) {
 	switch {
-	case name == "server.yml" || name == "secrets.yml" || strings.HasPrefix(name, "yaml.d/") || strings.HasPrefix(name, "assets/") || strings.HasPrefix(name, "template/") || strings.HasPrefix(name, "ssl/") || strings.HasPrefix(name, "security/"):
+	case name == "server.yml" || name == "secrets.yml" || strings.HasPrefix(name, "server.d/") || strings.HasPrefix(name, "assets/") || strings.HasPrefix(name, "template/") || strings.HasPrefix(name, "ssl/") || strings.HasPrefix(name, "security/"):
 		return filepath.Join(configDir, filepath.FromSlash(name)), nil
 	case strings.HasPrefix(name, "ssl-external/"):
 		parts := strings.Split(filepath.ToSlash(name), "/")

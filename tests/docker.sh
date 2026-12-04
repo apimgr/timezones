@@ -121,8 +121,8 @@ else
     fail 'CLI binary rename'
 fi
 
-mkdir -p /test/config/yaml.d
-cat > /test/config/yaml.d/integration-test.yml <<'EOF'
+mkdir -p /test/config/server.d
+cat > /test/config/server.d/integration-test.yml <<'EOF'
 server:
   tor:
     expose: true

@@ -1,9 +1,7 @@
-# Configuration model update
+# Configuration model follow-up
 
-## P1 — Required implementation
+## P1 — Remaining specification requirements
 
-1. Move configuration reads, startup peeks, watching, and backup handling to `server.d/`; retain the specified one-time `yaml.d/` upgrade behavior.
-2. Keep `server.yml` as the base and stop partitioning settings into generated area files.
-3. Apply SMTP, branding, database/cache, and I2P environment variables only when creating the initial configuration; persist seeded credentials only in `secrets.yml`.
-4. Update configuration documentation, rule summaries, and integration fixtures to describe and exercise the new behavior.
-5. Run the prescribed test and lint gates, review the diff, and commit the completed update.
+1. Make invalid and empty values fall through to the next valid lower layer, including shadowing rules for environment and flag values.
+2. Change legacy-key migration to preserve comments and unrelated file content, with exact backups and read-only fallback behavior.
+3. Expose the effective source for every merged key in configuration diagnostics, with secrets always masked.

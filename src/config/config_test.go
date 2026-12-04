@@ -162,8 +162,8 @@ func TestGet(t *testing.T) {
 	})
 }
 
-// TestSave covers the no-config-loaded error path and verifies that the
-// writer keeps node settings while leaving area settings in their own files.
+// TestSave covers the no-config-loaded error path and verifies that generated
+// listener settings are written without replacing unrelated configuration.
 func TestSave(t *testing.T) {
 	t.Run("no config loaded returns error", func(t *testing.T) {
 		resetGlobalState(t)
@@ -197,15 +197,50 @@ func TestSave(t *testing.T) {
 		if !contains(content, `port: "1234"`) {
 			t.Errorf("saved config missing port: %s", content)
 		}
-		if !contains(content, `fqdn: example.com`) {
-			t.Errorf("saved config missing fqdn: %s", content)
+		if !contains(content, `fqdn: ""`) || contains(content, "example.com") {
+			t.Errorf("Save() changed a setting outside the port key: %s", content)
 		}
-		if contains(content, "theme:") {
-			t.Errorf("saved node config unexpectedly contains area setting: %s", content)
+		if !contains(content, "# Base configuration.") {
+			t.Errorf("saved config lost its creation header: %s", content)
 		}
+	})
 
-		if contains(content, "update_branch") {
-			t.Error("server.yml contains a key outside the node settings schema")
+	t.Run("updates the supplying drop-in and preserves comments", func(t *testing.T) {
+		resetGlobalState(t)
+		dir := t.TempDir()
+		path := filepath.Join(dir, "server.yml")
+		if err := os.WriteFile(path, []byte("server:\n  port: '8080'\n  address: '[::]'\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		dropDir := filepath.Join(dir, "server.d")
+		if err := os.Mkdir(dropDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		dropIn := filepath.Join(dropDir, "20-listener.yml")
+		if err := os.WriteFile(dropIn, []byte("# operator listener\nserver:\n  port: '8081' # active\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Server.Port = "1234"
+		if err := Save(); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(dropIn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !contains(string(data), "# operator listener") || !contains(string(data), "# active") || !contains(string(data), `port: "1234"`) {
+			t.Fatalf("drop-in comments or updated value missing: %s", data)
+		}
+		base, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if contains(string(base), `port: "1234"`) {
+			t.Fatalf("base file was edited instead of the supplying drop-in: %s", base)
 		}
 	})
 }
@@ -278,7 +313,7 @@ func TestMergedConfigurationLayers(t *testing.T) {
 	if err := os.WriteFile(path, []byte("server:\n  mode: development\n  address: 127.0.0.1\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	dropInDir := filepath.Join(dir, "yaml.d")
+	dropInDir := filepath.Join(dir, "server.d")
 	if err := os.MkdirAll(dropInDir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -292,8 +327,8 @@ func TestMergedConfigurationLayers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Server.Mode != "production" {
-		t.Fatalf("null did not reset to default: mode=%q", cfg.Server.Mode)
+	if cfg.Server.Mode != "debug" {
+		t.Fatalf("null did not fall through to the lower layer: mode=%q", cfg.Server.Mode)
 	}
 	if len(cfg.Sources) != 4 || cfg.Sources[3] != filepath.Join(dir, "secrets.yml") {
 		t.Fatalf("loaded sources=%v, want server.yml, two drop-ins and generated secrets.yml", cfg.Sources)
@@ -307,7 +342,7 @@ func TestNullInsideListResetsContainingSetting(t *testing.T) {
 	lines := map[string]int{basePath: 4}
 	origins := map[string]sourceInfo{}
 	overlay := map[string]any{"web": map[string]any{"robots": map[string]any{"allow": []any{"/public", nil}}}}
-	merged := mergeValues(base, overlay, defaults, "", origins, lines, "yaml.d/web.yml")
+	merged := mergeValues(base, overlay, defaults, "", origins, lines, "server.d/web.yml")
 	got := stringSliceAt(merged, basePath)
 	want := stringSliceAt(defaults, basePath)
 	if !reflect.DeepEqual(got, want) {
@@ -337,12 +372,8 @@ func TestEnvironmentReferenceAndPrivateModes(t *testing.T) {
 	if info.Mode().Perm() != 0600 {
 		t.Fatalf("server.yml mode=%#o, want 0600", info.Mode().Perm())
 	}
-	dropInInfo, err := os.Stat(filepath.Join(dir, "yaml.d"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dropInInfo.Mode().Perm() != 0700 {
-		t.Fatalf("yaml.d mode=%#o, want 0700", dropInInfo.Mode().Perm())
+	if _, err := os.Stat(filepath.Join(dir, "server.d")); !os.IsNotExist(err) {
+		t.Fatalf("Load() created optional server.d: stat error = %v", err)
 	}
 }
 
@@ -738,7 +769,7 @@ func TestSecretConnectionURLDetection(t *testing.T) {
 
 func TestInitOnlyEnvironmentSeedsFirstRunOnly(t *testing.T) {
 	resetGlobalState(t)
-	for _, name := range []string{"MODE", "SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM_NAME", "SMTP_FROM_EMAIL", "SMTP_TLS", "SMTP_PORT", "DATABASE_URL", "CACHE_URL"} {
+	for _, name := range []string{"MODE", "SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM_NAME", "SMTP_FROM_EMAIL", "SMTP_TLS", "SMTP_PORT", "DATABASE_URL", "CACHE_URL", "I2P_ENABLED"} {
 		t.Setenv(name, "")
 	}
 	t.Setenv("PORT", "12345")
@@ -753,13 +784,13 @@ func TestInitOnlyEnvironmentSeedsFirstRunOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() first run: %v", err)
 	}
-	if cfg.Server.Port != "12345" || cfg.Server.Address != "127.0.0.1" {
-		t.Fatalf("first-run listener config = %q/%q, want 12345/127.0.0.1", cfg.Server.Port, cfg.Server.Address)
+	if cfg.Server.Port != "" || cfg.Server.Address != "[::]" {
+		t.Fatalf("every-start listener variables seeded config: %q/%q", cfg.Server.Port, cfg.Server.Address)
 	}
 	if got := nestedString(cfg.Values, "server.branding.title"); got != "Zone Desk" {
 		t.Fatalf("branding title = %q, want first-run application name", got)
 	}
-	if got := nestedString(cfg.Values, "server.branding.description"); got != "World clock reference" {
+	if got := nestedString(cfg.Values, "server.branding.tagline"); got != "World clock reference" {
 		t.Fatalf("branding description = %q, want first-run tagline", got)
 	}
 
@@ -771,7 +802,7 @@ func TestInitOnlyEnvironmentSeedsFirstRunOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Reload() after environment change: %v", err)
 	}
-	if cfg.Server.Port != "12345" || cfg.Server.Address != "127.0.0.1" || nestedString(cfg.Values, "server.branding.title") != "Zone Desk" {
+	if cfg.Server.Port != "" || cfg.Server.Address != "[::]" || nestedString(cfg.Values, "server.branding.title") != "Zone Desk" {
 		t.Fatalf("init-only values changed after reload: port=%q address=%q title=%q", cfg.Server.Port, cfg.Server.Address, nestedString(cfg.Values, "server.branding.title"))
 	}
 }
