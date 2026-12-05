@@ -966,6 +966,15 @@
     "service_disable": "Detener y deshabilitar el servicio",
     "service_uninstall": "Detener, deshabilitar y eliminar el servicio"
   },
+  "cli": {
+    "running_in_mode_label": "Ejecutando en modo",
+    "banner_onion_label": "Tor",
+    "banner_i2p_label": "I2P",
+    "banner_smtp_label": "SMTP",
+    "banner_listening_label": "Escuchando en",
+    "banner_started_label": "Servidor iniciado el",
+    "banner_admin_token_label": "Token de administrador (se muestra una vez)"
+  },
   "homepage": {
     "title": "{project_name}",
     "description": "Te damos la bienvenida a la referencia de zonas horarias.",

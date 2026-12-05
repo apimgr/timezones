@@ -31,6 +31,20 @@ func TestBuildURLUsesRequestAndDomainResolution(t *testing.T) {
 	}
 }
 
+func TestResolveStartupURLsUsesResolvedHostAndListenerScheme(t *testing.T) {
+	t.Setenv("DOMAIN", "primary.example,api.primary.example")
+	got := ResolveStartupURLs([]string{"8080", "443"}, []bool{false, true}, "/gateway")
+	want := []string{"http://primary.example:8080/gateway", "https://primary.example/gateway"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("startup URLs = %v, want %v", got, want)
+	}
+	t.Setenv("DOMAIN", "2001:db8::1")
+	got = ResolveStartupURLs([]string{"8443"}, []bool{true}, "/")
+	if len(got) != 1 || got[0] != "https://[2001:db8::1]:8443" {
+		t.Fatalf("IPv6 startup URL = %v", got)
+	}
+}
+
 func TestBuildURLUsesTrustedProxyHeaders(t *testing.T) {
 	t.Setenv("DOMAIN", "")
 	server := New(nil, config.DefaultConfig(), "127.0.0.1", "8080", "test", "", "")

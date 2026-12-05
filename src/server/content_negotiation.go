@@ -217,7 +217,7 @@ func isTextBrowser(userAgent string) bool {
 
 func isHttpTool(userAgent string) bool {
 	if strings.TrimSpace(userAgent) == "" {
-		return true
+		return false
 	}
 	if isOurCliClient(userAgent) || isTextBrowser(userAgent) {
 		return false

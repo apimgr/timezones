@@ -15,7 +15,7 @@ func TestClientDetection(t *testing.T) {
 		wantText  bool
 		wantHTTP  bool
 	}{
-		{name: "empty agent is an HTTP tool", wantHTTP: true},
+		{name: "empty agent is unrecognized"},
 		{name: "our client", userAgent: "timezones-cli/1.0.0", wantCLI: true},
 		{name: "text browser", userAgent: "Lynx/2.9", wantText: true},
 		{name: "w3m", userAgent: "w3m/0.5.3", wantText: true},

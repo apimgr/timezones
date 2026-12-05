@@ -970,6 +970,15 @@
     "service_disable": "إيقاف الخدمة وتعطيلها",
     "service_uninstall": "إيقاف الخدمة وتعطيلها وإزالتها"
   },
+  "cli": {
+    "running_in_mode_label": "يعمل في وضع",
+    "banner_onion_label": "تور",
+    "banner_i2p_label": "I2P",
+    "banner_smtp_label": "SMTP",
+    "banner_listening_label": "يستمع على",
+    "banner_started_label": "بدأ الخادم في",
+    "banner_admin_token_label": "رمز المدير (يُعرض مرة واحدة)"
+  },
   "homepage": {
     "title": "{project_name}",
     "description": "مرحبًا بك في مرجع المناطق الزمنية.",

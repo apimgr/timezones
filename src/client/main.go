@@ -270,7 +270,7 @@ func newRootCommand() *cobra.Command {
 					if !cfg.GetBool("tui.enabled") {
 						return &commandError{1, cliText(lang, "invalid_config") + ": tui.enabled is false"}
 					}
-					return runTUI(client, cfg, lang)
+					return startCLIWithTUI(client, cfg, lang)
 				}
 				if useGUI {
 					if err := launchGUI(client, cfg, lang); err != nil {
@@ -281,7 +281,7 @@ func newRootCommand() *cobra.Command {
 				if !cfg.GetBool("tui.enabled") {
 					return &commandError{1, cliText(lang, "invalid_config") + ": tui.enabled is false"}
 				}
-				return runTUI(client, cfg, lang)
+				return startCLIWithTUI(client, cfg, lang)
 			}
 			query := strings.TrimSpace(strings.Join(args, " "))
 			if query == "" || len(query) > 128 {

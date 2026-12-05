@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/apimgr/timezones/src/common/datasource"
 )
 
 func (manager *Manager) download(ctx context.Context, source Source) ([]byte, error) {
@@ -31,6 +33,9 @@ func (manager *Manager) download(ctx context.Context, source Source) ([]byte, er
 		return nil, errors.New("source redirected away from HTTPS")
 	}
 	if response.StatusCode != http.StatusOK {
+		if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone {
+			return nil, &datasource.GoneError{SourceID: source.ID, URL: source.URL, StatusCode: response.StatusCode}
+		}
 		return nil, fmt.Errorf("unexpected HTTP status %d", response.StatusCode)
 	}
 	payload, err := io.ReadAll(io.LimitReader(response.Body, MaxBytes+1))

@@ -117,6 +117,32 @@ document.addEventListener('click', async (event) => {
 
 const ownerTokenStorageKey = 'timezones_owner_token_wxaarpwb';
 const mainBaseURL = document.querySelector('meta[name="base-url"]')?.content || '';
+const THEMES = ['dark', 'light', 'auto'];
+const nextTheme = (current) => THEMES[(THEMES.indexOf(current) + 1) % THEMES.length];
+
+document.querySelectorAll('.theme-toggle-form').forEach((form) => {
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const live = (document.documentElement.className.match(/\btheme-(dark|light|auto)\b/) || [])[1] || 'dark';
+    const next = nextTheme(live);
+    form.elements.theme.value = next;
+    try {
+      const response = await fetch(form.action, {
+        method: 'POST',
+        body: new FormData(form),
+        credentials: 'same-origin',
+        redirect: 'manual',
+      });
+      if (!response.ok && response.type !== 'opaqueredirect') throw new Error(String(response.status));
+      document.documentElement.classList.remove(...THEMES.map((theme) => `theme-${theme}`));
+      document.documentElement.classList.add(`theme-${next}`);
+      form.elements.theme.value = nextTheme(next);
+    } catch (_) {
+      form.submit();
+    }
+  });
+});
+
 const restoreTokenInput = document.getElementById('restore-primary-token');
 if (restoreTokenInput) {
   try {

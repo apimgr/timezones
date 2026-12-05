@@ -200,6 +200,41 @@ func TestHealthReportsNeverLoadedAndStaleSources(t *testing.T) {
 	}
 }
 
+func TestGoneBlocklistSourceRetainsLastGoodDataAndDegradesHealth(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/builtin" {
+			_, _ = fmt.Fprintln(w, "203.0.113.9")
+			return
+		}
+		http.Error(w, "removed", http.StatusGone)
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	writeList(t, dir, "removed", "blocked.example\n")
+	writeUpdated(t, dir, "removed", time.Now())
+	var warnings []string
+	manager, err := New(dir, Config{Enabled: true, ExtraSources: []Source{{ID: "removed", Type: TypeDomain, URL: server.URL, Enabled: true}}},
+		WithHTTPClient(server.Client()), WithBuiltinURL(server.URL+"/builtin"), WithLogger(func(format string, values ...any) { warnings = append(warnings, fmt.Sprintf(format, values...)) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	for range 2 {
+		if err := manager.Update(context.Background()); err != nil {
+			t.Fatalf("Update() returned a permanent source failure: %v", err)
+		}
+	}
+	if id, blocked := manager.CheckDomains([]string{"blocked.example"}); !blocked || id != "removed" {
+		t.Fatalf("last-known-good source result = %q, %t", id, blocked)
+	}
+	if health := manager.Health(time.Now())["blocklist_removed"].Status; health != "degraded" {
+		t.Fatalf("gone blocklist health = %q, want degraded", health)
+	}
+	if len(warnings) != 1 || warnings[0] != "Data source removed is gone: HTTP 410 for "+server.URL {
+		t.Fatalf("gone-source warnings = %#v", warnings)
+	}
+}
+
 func writeList(t *testing.T, dir, id, content string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, id+".txt"), []byte(content), 0600); err != nil {

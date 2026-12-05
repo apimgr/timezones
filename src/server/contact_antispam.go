@@ -148,6 +148,9 @@ func (s *Server) contactCaptchaDescriptor(r *http.Request, id, question string) 
 }
 
 func (s *Server) contactCaptchaCSPOrigins(r *http.Request) []string {
+	if r.URL.Path != "/server/contact" && r.URL.Path != "/server/security" {
+		return nil
+	}
 	switch s.contactCaptchaProvider(r) {
 	case "recaptcha":
 		return []string{"https://www.google.com", "https://www.gstatic.com"}

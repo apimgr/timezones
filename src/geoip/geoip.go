@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/apimgr/timezones/src/common/datasource"
 	"github.com/apimgr/timezones/src/health"
 	"github.com/oschwald/maxminddb-golang"
 )
@@ -82,6 +83,13 @@ type Database struct {
 	updater  *Updater
 	logger   func(string, ...any)
 	warnOnce sync.Once
+	gone     map[string]goneSourceState
+}
+
+type goneSourceState struct {
+	url      string
+	status   int
+	lastWarn time.Time
 }
 
 // New opens every valid dataset found in dir. Missing or invalid files are
@@ -90,7 +98,7 @@ func New(dir string) (*Database, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, errors.New("GeoIP directory is required")
 	}
-	db := &Database{dir: dir, updater: NewUpdater(nil, "", ""), logger: func(string, ...any) {}}
+	db := &Database{dir: dir, updater: NewUpdater(nil, "", ""), logger: func(string, ...any) {}, gone: make(map[string]goneSourceState)}
 	if err := db.reloadLocked(); err != nil {
 		return nil, err
 	}
@@ -205,10 +213,60 @@ func (db *Database) Update(ctx context.Context) error {
 		return err
 	}
 	if err := db.updater.Update(ctx, db.dir); err != nil {
+		var gone *datasource.GoneError
+		if errors.As(err, &gone) {
+			db.recordGoneLocked(*gone, time.Now().UTC())
+			_ = db.reloadLocked()
+			return nil
+		}
 		_ = db.reloadLocked()
 		return err
 	}
+	db.refreshGoneSourcesLocked(time.Now().UTC())
 	return db.reloadLocked()
+}
+
+func (db *Database) recordGoneLocked(gone datasource.GoneError, now time.Time) {
+	state := db.gone[gone.SourceID]
+	state.url, state.status = gone.URL, gone.StatusCode
+	if state.lastWarn.IsZero() || now.Sub(state.lastWarn) >= 24*time.Hour {
+		db.logger("Data source %s is gone: HTTP %d for %s", gone.SourceID, gone.StatusCode, gone.URL)
+		state.lastWarn = now
+	}
+	db.gone[gone.SourceID] = state
+}
+
+func (db *Database) refreshGoneSourcesLocked(now time.Time) {
+	active := make(map[string]goneSourceState)
+	for _, gone := range db.updater.GoneSources() {
+		state := db.gone[gone.SourceID]
+		state.url, state.status = gone.URL, gone.StatusCode
+		if state.lastWarn.IsZero() || now.Sub(state.lastWarn) >= 24*time.Hour {
+			db.logger("Data source %s is gone: HTTP %d for %s", gone.SourceID, gone.StatusCode, gone.URL)
+			state.lastWarn = now
+		}
+		active[gone.SourceID] = state
+	}
+	db.gone = active
+}
+
+// WarnGoneSources reports known permanent source removals at most once per day.
+func (db *Database) WarnGoneSources(now time.Time) {
+	if db == nil {
+		return
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	for id, state := range db.gone {
+		if state.lastWarn.IsZero() || now.Sub(state.lastWarn) >= 24*time.Hour {
+			db.logger("Data source %s is gone: HTTP %d for %s", id, state.status, state.url)
+			state.lastWarn = now.UTC()
+			db.gone[id] = state
+		}
+	}
 }
 
 // Health reports missing or corrupt datasets as errors and loaded stale data as
@@ -239,6 +297,9 @@ func (db *Database) Health(now time.Time) map[string]string {
 			status = "degraded"
 		}
 		if _, err := os.Stat(filepath.Join(db.dir, entry.file)); err != nil {
+			status = "error"
+		}
+		if _, gone := db.gone[entry.name]; gone {
 			status = "error"
 		}
 		health[entry.name] = status

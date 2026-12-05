@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -50,7 +51,7 @@ func TestRunServesAndShutsDownOnContextCancellation(t *testing.T) {
 	if err := os.MkdirAll(configDir, 0700); err != nil {
 		t.Fatalf("create config directory: %v", err)
 	}
-	configFile := "server:\n  port: \"" + strconv.Itoa(port) + "\"\n  address: 127.0.0.1\n"
+	configFile := "server:\n  port: \"" + strconv.Itoa(port) + "\"\n  address: 127.0.0.1\n  i2p:\n    enabled: false\n"
 	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte(configFile), 0600); err != nil {
 		t.Fatalf("write config file: %v", err)
 	}
@@ -59,6 +60,19 @@ func TestRunServesAndShutsDownOnContextCancellation(t *testing.T) {
 		t.Fatalf("read embedded timezone source: %v", err)
 	}
 	ready := make(chan struct{})
+	previousStdout, previousStderr, previousLogOutput := os.Stdout, os.Stderr, log.Writer()
+	readEnd, writeEnd, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("create console capture: %v", err)
+	}
+	os.Stdout, os.Stderr = writeEnd, writeEnd
+	log.SetOutput(writeEnd)
+	defer func() {
+		os.Stdout, os.Stderr = previousStdout, previousStderr
+		log.SetOutput(previousLogOutput)
+		_ = writeEnd.Close()
+		_ = readEnd.Close()
+	}()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	result := make(chan error, 1)
@@ -97,6 +111,59 @@ func TestRunServesAndShutsDownOnContextCancellation(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("application did not shut down after cancellation")
+	}
+	if err := writeEnd.Close(); err != nil {
+		t.Fatalf("close console capture: %v", err)
+	}
+	os.Stdout, os.Stderr = previousStdout, previousStderr
+	log.SetOutput(previousLogOutput)
+	console, err := io.ReadAll(readEnd)
+	if err != nil {
+		t.Fatalf("read captured console: %v", err)
+	}
+	_ = readEnd.Close()
+	output := string(console)
+	bannerHeaderEnd := strings.Index(output, " · test\n")
+	if bannerHeaderEnd < 0 {
+		t.Fatalf("startup banner header is missing from console output: %s", output)
+	}
+	bannerStart := strings.LastIndex(output[:bannerHeaderEnd], "\n") + 1
+	bannerEnd := strings.Index(output[bannerHeaderEnd:], "Server started on ")
+	if bannerEnd < 0 {
+		t.Fatalf("startup banner timestamp is missing from console output: %s", output)
+	}
+	bannerEnd += bannerHeaderEnd
+	if lineEnd := strings.IndexByte(output[bannerEnd:], '\n'); lineEnd >= 0 {
+		bannerEnd += lineEnd + 1
+	}
+	bannerOutput := output[bannerStart:bannerEnd]
+	bannerLines := strings.Split(strings.TrimSuffix(bannerOutput, "\n"), "\n")
+	if len(bannerLines) < 3 || bannerLines[0] != "Timezones API · test" || !strings.HasPrefix(bannerLines[1], "Running in mode: ") || !strings.HasPrefix(bannerLines[len(bannerLines)-1], "Server started on ") {
+		t.Fatalf("startup banner lines are missing or out of order: %s", bannerOutput)
+	}
+	for _, line := range bannerLines[2 : len(bannerLines)-1] {
+		if !strings.HasPrefix(line, "Listening on ") {
+			t.Fatalf("non-banner output interrupted the startup banner: %q in %s", line, bannerOutput)
+		}
+	}
+	if strings.Contains(bannerOutput, "I2P:") {
+		t.Fatalf("default startup printed a disabled I2P line: %s", bannerOutput)
+	}
+	if strings.Count(output, "Starting Timezones API vtest") != 1 {
+		t.Fatalf("startup log did not appear exactly once: %s", output)
+	}
+	seenLogLines := make(map[string]struct{})
+	for _, line := range strings.Split(output[:bannerStart]+output[bannerEnd:], "\n") {
+		if line == "" {
+			continue
+		}
+		if strings.ContainsAny(line, "🚀📦🔒🔧🐛🧅🔗🔐🌐🌍📡✅⚠️❌ℹ️") {
+			t.Errorf("console log outside the banner contains an icon: %q", line)
+		}
+		if _, exists := seenLogLines[line]; exists {
+			t.Errorf("console log line was printed more than once: %q", line)
+		}
+		seenLogLines[line] = struct{}{}
 	}
 }
 

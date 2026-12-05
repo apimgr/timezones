@@ -115,8 +115,12 @@ func TestOperatorContentRendersOnServerPages(t *testing.T) {
 		header := strings.Index(body, `id="header-marker"`)
 		actions := strings.Index(body, `class="site-header-actions"`)
 		footer := strings.Index(body, "Footer operator")
-		footerNav := strings.Index(body, `class="site-footer"`)
-		if header < actions || footer < 0 || footerNav < footer {
+		footerNav := strings.Index(body, `<footer id="main-footer" class="site-footer">`)
+		footerClose := -1
+		if footerNav >= 0 {
+			footerClose = strings.Index(body[footerNav:], "</footer>")
+		}
+		if header < actions || footer < footerNav || footerClose < 0 || footer >= footerNav+footerClose {
 			t.Errorf("GET %s did not place operator header/footer in their required locations", test.path)
 		}
 	}

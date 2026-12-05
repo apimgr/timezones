@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	commonbanner "github.com/apimgr/timezones/src/common/banner"
 	"github.com/apimgr/timezones/src/common/theme"
 	"github.com/apimgr/timezones/src/timezones"
 	"github.com/charmbracelet/bubbles/textinput"
@@ -316,10 +317,7 @@ func (m tuiModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 func (m tuiModel) View() string {
 	palette := theme.GetTerminalPalette(m.cfg.GetString("tui.theme"))
 	styles := stylesFromTerminalPalette(palette)
-	title := styles.title.Render(cliText(m.lang, "tui_title"))
-	if m.width > 0 && m.width < 60 {
-		title = "Timezones"
-	}
+	title := strings.TrimSuffix(commonbanner.Render(cliStartupBanner(m.cfg, m.client)), "\n")
 	if m.menu && !m.needsURL {
 		lines := []string{title, "", cliText(m.lang, "tui_menu_title")}
 		visible := m.height - 7

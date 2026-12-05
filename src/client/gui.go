@@ -3,10 +3,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 
+	commonbanner "github.com/apimgr/timezones/src/common/banner"
 	"github.com/apimgr/timezones/src/common/display"
 	"github.com/apimgr/timezones/src/common/i18n"
 	"github.com/gogpu/gg"
@@ -37,6 +39,10 @@ func launchGUI(client *apiClient, cfg *viper.Viper, lang string) error {
 	if !localDesktopSession() {
 		return fmt.Errorf("%s", cliText(lang, "gui_unavailable"))
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	commonbanner.WatchWindowSize(ctx)
+	commonbanner.Print(cliStartupBanner(cfg, client))
 	application := gogpu.NewApp(gogpu.DefaultConfig().WithTitle("Timezones CLI").WithSize(900, 640))
 	uiTheme := fluent.NewTheme()
 	if systemThemeMode(cfg.GetString("tui.theme")) == "dark" {

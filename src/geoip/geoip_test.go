@@ -3,6 +3,7 @@ package geoip
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/apimgr/timezones/src/common/datasource"
 )
 
 func TestNewPolicyValidatesAndNormalizesCountryCodes(t *testing.T) {
@@ -159,5 +162,76 @@ func TestUpdaterUsesCanonicalDatasetsAndChecksumEndpoints(t *testing.T) {
 	}
 	if updater.latestURL != defaultLatestURL || updater.checksumURL != defaultChecksumURL {
 		t.Fatalf("default endpoints = %q and %q", updater.latestURL, updater.checksumURL)
+	}
+}
+
+func TestGoneGeoIPSourceKeepsLastFileAndWarnsOncePerDay(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "removed", http.StatusGone)
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	previous := []byte("last-known-good file")
+	if err := os.WriteFile(filepath.Join(dir, ASNFile), previous, 0600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.SetUpdater(NewUpdater(server.Client(), server.URL+"/latest", server.URL+"/checksum")); err != nil {
+		t.Fatal(err)
+	}
+	var warnings []string
+	db.SetLogger(func(format string, values ...any) {
+		message := fmt.Sprintf(format, values...)
+		if strings.HasPrefix(message, "Data source ") {
+			warnings = append(warnings, message)
+		}
+	})
+	if err := db.Update(context.Background()); err != nil {
+		t.Fatalf("Update() returned a permanent source failure: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, ASNFile))
+	if err != nil || string(got) != string(previous) {
+		t.Fatalf("last-known-good dataset = %q, %v; want %q", got, err, previous)
+	}
+	if db.Health(time.Now())["geoip_asn"] != "error" {
+		t.Fatalf("Health() for removed source = %q, want error", db.Health(time.Now())["geoip_asn"])
+	}
+	if len(warnings) != 1 || warnings[0] != "Data source geoip_asn is gone: HTTP 410 for "+server.URL+"/latest/"+ASNFile {
+		t.Fatalf("gone-source warnings = %#v", warnings)
+	}
+	state := db.gone["geoip_asn"]
+	state.lastWarn = state.lastWarn.Add(-24 * time.Hour)
+	db.gone["geoip_asn"] = state
+	db.WarnGoneSources(time.Now())
+	if len(warnings) != 2 {
+		t.Fatalf("daily warning count = %d, want 2 after one day", len(warnings))
+	}
+}
+
+func TestRemoteSourcesIncludesDatasetAndChecksumURLs(t *testing.T) {
+	sources := RemoteSources()
+	if len(sources) != 8 {
+		t.Fatalf("remote source URL count = %d, want 8", len(sources))
+	}
+	for index := 0; index < len(sources); index += 2 {
+		if sources[index].ID != sources[index+1].ID || !strings.HasSuffix(sources[index+1].URL, ".sha256") {
+			t.Errorf("dataset/checksum sources at %d are inconsistent: %#v %#v", index, sources[index], sources[index+1])
+		}
+	}
+}
+
+func TestUpdaterIdentifiesGoneDatasetURL(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	err := NewUpdater(server.Client(), server.URL+"/latest", server.URL+"/checksum").Update(context.Background(), t.TempDir())
+	var gone *datasource.GoneError
+	if !errors.As(err, &gone) || gone.SourceID != "geoip_asn" || gone.URL != server.URL+"/latest/"+ASNFile || gone.StatusCode != http.StatusNotFound {
+		t.Fatalf("Update() error = %#v, want typed 404 for geoip_asn", err)
 	}
 }

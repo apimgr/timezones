@@ -1,6 +1,6 @@
 {{define "footer"}}
-    {{if .OperatorFooterConfigured}}{{operatorHTML "footer"}}{{end}}
     <footer id="main-footer" class="site-footer">
+        {{if .OperatorFooterConfigured}}{{operatorHTML "footer"}}{{end}}
         {{if and .TorEnabled .TorRunning .OnionAddress}}
         <p class="footer-onion"><a href="{{path .BaseURL "/server/help#tor-access"}}" aria-label="{{t "overlay.tor_support"}}">{{t "overlay.tor_support"}}</a> <code class="onion-address">{{.OnionAddress}}</code> <button class="copy-btn" type="button" data-copy="{{.OnionAddress}}" data-copied-label="{{t "common.copied"}}" aria-live="polite" aria-label="{{t "common.copy"}}">{{t "common.copy"}}</button></p>
         {{end}}

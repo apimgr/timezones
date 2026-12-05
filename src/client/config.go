@@ -60,6 +60,7 @@ func setCLIDefaults(cfg *viper.Viper) {
 	cfg.SetDefault("auth.token_file", "")
 	cfg.SetDefault("output.format", "table")
 	cfg.SetDefault("output.color", "auto")
+	cfg.SetDefault("output.emoji", true)
 	cfg.SetDefault("output.pager", "auto")
 	cfg.SetDefault("output.quiet", false)
 	cfg.SetDefault("output.verbose", false)

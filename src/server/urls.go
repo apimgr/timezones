@@ -218,6 +218,61 @@ func configuredDomains(configured string) []string {
 	return validated
 }
 
+// ResolveStartupURLs builds listener URLs without request headers or guessed localhost values.
+func ResolveStartupURLs(ports []string, tlsPorts []bool, baseURL string) []string {
+	host := ""
+	if first := strings.Split(os.Getenv("DOMAIN"), ",")[0]; strings.TrimSpace(first) != "" {
+		host = startupHost(strings.TrimSpace(first))
+	}
+	if host == "" {
+		if hostname, err := os.Hostname(); err == nil {
+			host = startupHost(hostname)
+		}
+	}
+	if host == "" {
+		host = startupHost(os.Getenv("HOSTNAME"))
+	}
+	if host == "" {
+		host = firstPublicIP(true)
+	}
+	if host == "" {
+		host = firstPublicIP(false)
+	}
+	if host == "" {
+		return nil
+	}
+
+	base := normalizedBaseURL(baseURL)
+	urls := make([]string, 0, len(ports))
+	for index, port := range ports {
+		secure := index < len(tlsPorts) && tlsPorts[index]
+		scheme := "http"
+		defaultPort := "80"
+		if secure {
+			scheme, defaultPort = "https", "443"
+		}
+		address := host
+		if port != defaultPort && port != "" {
+			address = net.JoinHostPort(host, port)
+		} else if net.ParseIP(host) != nil && strings.Contains(host, ":") {
+			address = "[" + host + "]"
+		}
+		urls = append(urls, (&url.URL{Scheme: scheme, Host: address, Path: base}).String())
+	}
+	return urls
+}
+
+func startupHost(value string) string {
+	host, _, ok := splitURLHost(value)
+	if !ok || strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
+		return ""
+	}
+	if address := net.ParseIP(host); address != nil && address.IsLoopback() {
+		return ""
+	}
+	return host
+}
+
 func firstPublicIP(ipv6 bool) string {
 	interfaces, err := net.Interfaces()
 	if err != nil {

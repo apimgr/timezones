@@ -967,6 +967,15 @@
     "service_disable": "Arresta e disabilita il servizio",
     "service_uninstall": "Arresta, disabilita e rimuovi il servizio"
   },
+  "cli": {
+    "running_in_mode_label": "In esecuzione in modalità",
+    "banner_onion_label": "Tor",
+    "banner_i2p_label": "I2P",
+    "banner_smtp_label": "SMTP",
+    "banner_listening_label": "In ascolto su",
+    "banner_started_label": "Server avviato il",
+    "banner_admin_token_label": "Token amministratore (mostrato una volta)"
+  },
   "homepage": {
     "title": "{project_name}",
     "description": "Benvenuto nel riferimento sui fusi orari.",

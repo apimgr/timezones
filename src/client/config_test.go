@@ -45,6 +45,7 @@ func TestCLIConfigDefaultsMatchSpecification(t *testing.T) {
 	setCLIDefaults(cfg)
 	want := map[string]any{
 		"output.format":         "table",
+		"output.emoji":          true,
 		"output.verbose":        false,
 		"output.pager":          "auto",
 		"tui.enabled":           true,

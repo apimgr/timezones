@@ -21,7 +21,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const releaseAPI = "https://api.github.com/repos/apimgr/timezones/releases"
+const ReleaseAPISourceURL = "https://api.github.com/repos/apimgr/timezones/releases"
+
+const releaseAPI = ReleaseAPISourceURL
 
 type githubRelease struct {
 	TagName     string         `json:"tag_name"`

@@ -1,7 +1,9 @@
 package server
 
 import (
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -118,6 +120,31 @@ func TestContactCaptchaProviderFallbackAndOnionSelection(t *testing.T) {
 	}
 	if origins := s.contactCaptchaCSPOrigins(r); len(origins) != 0 {
 		t.Fatalf("onion request returned provider CSP origins: %v", origins)
+	}
+}
+
+func TestCaptchaCSPOriginsAreScopedToProtectedForms(t *testing.T) {
+	s := newTestServer(t)
+	setContactConfigValue(s, []string{"server", "pages", "contact", "captcha"}, "recaptcha")
+	setContactConfigValue(s, []string{"server", "pages", "contact", "captcha_site_key"}, "public-site-key")
+	setContactConfigValue(s, []string{"server", "pages", "contact", "captcha_secret_key"}, "private-secret")
+	handler := s.securityHeadersMiddleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	for _, test := range []struct {
+		path      string
+		wantHosts bool
+	}{
+		{path: "/server/contact", wantHosts: true},
+		{path: "/server/security", wantHosts: true},
+		{path: "/server/about"},
+		{path: "/api/v1/server/contact"},
+	} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, test.path, nil))
+		policy := response.Header().Get("Content-Security-Policy")
+		containsProvider := strings.Contains(policy, "https://www.google.com")
+		if containsProvider != test.wantHosts {
+			t.Errorf("CSP for %s contains CAPTCHA provider=%t, want %t: %s", test.path, containsProvider, test.wantHosts, policy)
+		}
 	}
 }
 

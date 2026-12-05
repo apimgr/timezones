@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/apimgr/timezones/src/common/datasource"
 	"github.com/apimgr/timezones/src/health"
 	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
@@ -123,6 +124,13 @@ type Manager struct {
 	trusted    []netip.Prefix
 	logger     func(string, ...any)
 	clock      func() time.Time
+	gone       map[string]goneSourceState
+}
+
+type goneSourceState struct {
+	url      string
+	status   int
+	lastWarn time.Time
 }
 
 func New(dir string, config Config, options ...Option) (*Manager, error) {
@@ -132,7 +140,7 @@ func New(dir string, config Config, options ...Option) (*Manager, error) {
 	manager := &Manager{
 		dir: dir, sources: make(map[string]loadedSource),
 		client: &http.Client{Timeout: 45 * time.Second}, builtinURL: BuiltinURL,
-		logger: func(string, ...any) {}, clock: time.Now,
+		logger: func(string, ...any) {}, clock: time.Now, gone: make(map[string]goneSourceState),
 	}
 	for _, option := range options {
 		if option != nil {
@@ -236,6 +244,11 @@ func (manager *Manager) Reload(config Config) error {
 	manager.mu.Lock()
 	manager.config = cloneConfig(config)
 	manager.sources = next
+	for id, state := range manager.gone {
+		if source, ok := next[id]; !ok || source.config.URL != state.url {
+			delete(manager.gone, id)
+		}
+	}
 	manager.mu.Unlock()
 	for _, err := range errs {
 		manager.logger("blocklist reload retained last good data: %v", err)
@@ -263,6 +276,15 @@ func (manager *Manager) Update(ctx context.Context) error {
 	manager.mu.RUnlock()
 	var errs []error
 	for _, source := range sources {
+		manager.mu.RLock()
+		state, previouslyGone := manager.gone[source.ID]
+		manager.mu.RUnlock()
+		if previouslyGone && state.url == source.URL {
+			manager.mu.Lock()
+			manager.warnGoneLocked(source.ID, state, manager.clock().UTC())
+			manager.mu.Unlock()
+			continue
+		}
 		payload, err := manager.download(ctx, source)
 		if err == nil {
 			var parsed ParseResult
@@ -272,16 +294,51 @@ func (manager *Manager) Update(ctx context.Context) error {
 				if err == nil {
 					manager.mu.Lock()
 					manager.sources[source.ID] = loadedSource{config: source, parsed: parsed, loaded: true, updated: manager.clock().UTC()}
+					delete(manager.gone, source.ID)
 					manager.mu.Unlock()
 					continue
 				}
 			}
 		}
 		wrapped := fmt.Errorf("update blocklist %s: %w", source.ID, err)
+		var gone *datasource.GoneError
+		if errors.As(err, &gone) {
+			manager.mu.Lock()
+			state := manager.gone[source.ID]
+			state.url, state.status = gone.URL, gone.StatusCode
+			manager.warnGoneLocked(source.ID, state, manager.clock().UTC())
+			manager.mu.Unlock()
+			continue
+		}
 		manager.logger("%v", wrapped)
 		errs = append(errs, wrapped)
 	}
 	return errors.Join(errs...)
+}
+
+func (manager *Manager) warnGoneLocked(id string, state goneSourceState, now time.Time) bool {
+	if !state.lastWarn.IsZero() && now.Sub(state.lastWarn) < 24*time.Hour {
+		return false
+	}
+	state.lastWarn = now
+	manager.gone[id] = state
+	manager.logger("Data source %s is gone: HTTP %d for %s", id, state.status, state.url)
+	return true
+}
+
+// WarnGoneSources emits at most one permanent-source warning per source per day.
+func (manager *Manager) WarnGoneSources(now time.Time) {
+	if manager == nil {
+		return
+	}
+	if now.IsZero() {
+		now = manager.clock().UTC()
+	}
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	for id, state := range manager.gone {
+		manager.warnGoneLocked(id, state, now.UTC())
+	}
 }
 
 func (manager *Manager) CheckIP(ip net.IP) (sourceID string, blocked bool) {
@@ -381,7 +438,8 @@ func (manager *Manager) Health(now time.Time) map[string]SourceHealth {
 		health := SourceHealth{ID: id, Status: "error", UpdatedAt: source.updated, Skipped: source.parsed.SkippedCount, Entries: source.parsed.ValidCount}
 		if source.loaded && source.parsed.ValidCount > 0 {
 			health.Status = "degraded"
-			if !source.updated.IsZero() && now.Sub(source.updated) <= MaxAge && !source.updated.After(now.Add(5*time.Minute)) {
+			_, gone := manager.gone[id]
+			if !gone && !source.updated.IsZero() && now.Sub(source.updated) <= MaxAge && !source.updated.After(now.Add(5*time.Minute)) {
 				health.Status = "ok"
 			}
 		}

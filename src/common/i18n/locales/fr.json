@@ -966,6 +966,15 @@
     "service_disable": "Arrêter et désactiver le service",
     "service_uninstall": "Arrêter, désactiver et supprimer le service"
   },
+  "cli": {
+    "running_in_mode_label": "Mode d’exécution",
+    "banner_onion_label": "Tor",
+    "banner_i2p_label": "I2P",
+    "banner_smtp_label": "SMTP",
+    "banner_listening_label": "À l’écoute sur",
+    "banner_started_label": "Serveur démarré le",
+    "banner_admin_token_label": "Jeton administrateur (affiché une fois)"
+  },
   "homepage": {
     "title": "{project_name}",
     "description": "Bienvenue dans la référence des fuseaux horaires.",

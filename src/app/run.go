@@ -26,6 +26,7 @@ import (
 
 	"github.com/apimgr/timezones/src/blocklist"
 	"github.com/apimgr/timezones/src/cache"
+	commonbanner "github.com/apimgr/timezones/src/common/banner"
 	"github.com/apimgr/timezones/src/common/logging"
 	"github.com/apimgr/timezones/src/config"
 	"github.com/apimgr/timezones/src/database"
@@ -35,6 +36,7 @@ import (
 	"github.com/apimgr/timezones/src/paths"
 	"github.com/apimgr/timezones/src/scheduler"
 	"github.com/apimgr/timezones/src/server"
+	"github.com/apimgr/timezones/src/server/banner"
 	"github.com/apimgr/timezones/src/service"
 	"github.com/apimgr/timezones/src/ssl"
 	"github.com/apimgr/timezones/src/timezones"
@@ -346,11 +348,8 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 		defer eventMu.Unlock()
 		secretEvents = append(secretEvents, event+"\x00"+key)
 	})
-	disclosure := runtimeConfig.TokenDisclosure
-	if disclosure == nil {
-		disclosure = func(token string) { fmt.Printf("Operator token (copy it now): %s\n", token) }
-	}
-	config.SetFirstStartDisclosure(disclosure)
+	var generatedAdminToken string
+	config.SetFirstStartDisclosure(func(token string) { generatedAdminToken = token })
 	config.SetLegacySecretImporter(func(name string, value any) error {
 		eventMu.Lock()
 		defer eventMu.Unlock()
@@ -365,6 +364,14 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		return fmt.Errorf("load configuration: %w", err)
+	}
+	if value := strings.TrimSpace(os.Getenv("TIMEZONES_OUTPUT_EMOJI")); value != "" {
+		enabled, parseErr := config.ParseBool(value, false)
+		if parseErr != nil {
+			log.Printf("WARN: invalid TIMEZONES_OUTPUT_EMOJI value; keeping configured default")
+		} else {
+			cfg = config.ApplyRuntimeOverride(cfg, "output.emoji", enabled, config.ValueSource{Layer: "environment", Name: "TIMEZONES_OUTPUT_EMOJI"})
+		}
 	}
 	if runtimeConfig.ShowConfig {
 		if runtimeConfig.Port != "" {
@@ -390,6 +397,9 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(cfg.DiagnosticSettings())
 	}
+	windowContext, stopWindowWatch := context.WithCancel(ctx)
+	defer stopWindowWatch()
+	commonbanner.WatchWindowSize(windowContext)
 	if err := configureOutputColor(runtimeConfig.Color, nestedConfigString(cfg.Values, "output", "color")); err != nil {
 		return err
 	}
@@ -430,7 +440,7 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 	configSnapshot.Store(cfg)
 	i2pExplicit := false
 	if configured := strings.TrimSpace(os.Getenv("I2P_ENABLED")); configured != "" {
-		if enabled, parseErr := strconv.ParseBool(configured); parseErr == nil {
+		if enabled, parseErr := config.ParseBool(configured, false); parseErr == nil {
 			setConfigValue(cfg.Values, enabled, "server", "i2p", "enabled")
 			i2pExplicit = true
 		} else {
@@ -438,9 +448,9 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 		}
 	}
 	if runtimeConfig.I2P != "" {
-		enabled, parseErr := strconv.ParseBool(runtimeConfig.I2P)
+		enabled, parseErr := config.ParseBool(runtimeConfig.I2P, false)
 		if parseErr != nil {
-			return fmt.Errorf("invalid --i2p value %q: expected true or false", runtimeConfig.I2P)
+			return fmt.Errorf("invalid --i2p value %q: expected a boolean value", runtimeConfig.I2P)
 		}
 		setConfigValue(cfg.Values, enabled, "server", "i2p", "enabled")
 		i2pExplicit = true
@@ -676,6 +686,8 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 		},
 		"log_rotation": func(context.Context) error { return rotateConfiguredLogs(loggingManager) },
 		"security_cleanup": func(ctx context.Context) error {
+			geoIPDatabase.WarnGoneSources(time.Now().UTC())
+			blocklistManager.WarnGoneSources(time.Now().UTC())
 			currentConfig, err := loadCurrentConfigSnapshot(&configSnapshot)
 			if err != nil {
 				return err
@@ -846,8 +858,8 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 	serveErrors := make(chan error, len(listeners))
 	for _, active := range listeners {
 		active := active
+		log.Printf("Listening on %s", active.listener.Addr())
 		go func() {
-			log.Printf("Server listening on %s", active.listener.Addr())
 			if serveErr := active.server.Serve(active.listener); serveErr != nil && serveErr != http.ErrServerClosed {
 				serveErrors <- serveErr
 			}
@@ -932,15 +944,75 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 			return err
 		}
 	}
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, shutdownSignals()...)
+	ignoreReloadSignal()
+	defer signal.Stop(quit)
+	ports := make([]string, 0, len(listeners))
+	tlsPorts := make([]bool, 0, len(listeners))
+	for index, active := range listeners {
+		_, listenerPort, splitErr := net.SplitHostPort(active.listener.Addr().String())
+		if splitErr != nil {
+			return fmt.Errorf("resolve listening port for startup banner: %w", splitErr)
+		}
+		ports = append(ports, listenerPort)
+		isTLS := (len(listenerPorts) == 2 && index == 1) || (len(listenerPorts) == 1 && (listenerPorts[index] == "443" || sslSettings.Enabled))
+		tlsPorts = append(tlsPorts, isTLS)
+	}
+	startupURLs := server.ResolveStartupURLs(ports, tlsPorts, cfg.Server.BaseURL)
+	if len(startupURLs) == 0 {
+		log.Printf("WARN: public hostname could not be resolved; startup banner has no listening URL")
+	}
+	startupZone := strings.TrimSpace(os.Getenv("TZ"))
+	if startupZone == "" {
+		startupZone = "America/New_York"
+	}
+	startupTime := time.Now()
+	if location, locationErr := time.LoadLocation(startupZone); locationErr == nil {
+		startupTime = startupTime.In(location)
+	}
+	bannerAppName := strings.TrimSpace(nestedConfigString(cfg.Values, "server", "branding", "title"))
+	if bannerAppName == "" || bannerAppName == "{project_name}" {
+		bannerAppName = "Timezones API"
+	}
+	modeLabel := "production"
+	if mode.IsDevelopment() {
+		modeLabel = "development"
+	}
+	if runtimeConfig.DebugEnabled {
+		modeLabel += " [debugging]"
+	}
+	torStatus := torManager.Status()
+	i2pStatus := i2pManager.Status()
+	bannerToken := generatedAdminToken
+	if runtimeConfig.TokenDisclosure != nil {
+		bannerToken = ""
+	}
+	banner.PrintServerStartupBanner(banner.ServerBannerInfo{
+		AppName: bannerAppName, Version: runtimeConfig.Build.Version, AppMode: modeLabel,
+		StartupDatetime: startupTime.Format("January 02, 2006 at 15:04:05 MST"), URLs: startupURLs,
+		OnionURL: func() string {
+			if torStatus.Running && torStatus.OnionAddress != "" {
+				return "http://" + torStatus.OnionAddress
+			}
+			return ""
+		}(),
+		I2PURL: func() string {
+			if i2pStatus.Running && i2pStatus.Address != "" {
+				return "http://" + i2pStatus.Address
+			}
+			return ""
+		}(),
+		AdminToken: bannerToken, Lang: os.Getenv("TIMEZONES_LANG"), EmojiEnabled: configBoolValue(cfg.Values, "output", "emoji"), ColorEnabled: outputColor,
+	})
+	if generatedAdminToken != "" && runtimeConfig.TokenDisclosure != nil {
+		runtimeConfig.TokenDisclosure(generatedAdminToken)
+	}
 	if runtimeConfig.Ready != nil {
 		close(runtimeConfig.Ready)
 	}
 
 	// Wait for either an operating-system shutdown request or listener failure.
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, shutdownSignals()...)
-	ignoreReloadSignal()
-	defer signal.Stop(quit)
 	var serverErr error
 wait:
 	for {

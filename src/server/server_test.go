@@ -984,6 +984,11 @@ func TestHandleServiceWorker(t *testing.T) {
 	if err != nil || !strings.Contains(string(mainJS), "navigator.serviceWorker.register(`${mainBaseURL}/sw.js`") || !strings.Contains(string(mainJS), "offline-unavailable-message") {
 		t.Error("web client does not register the service worker or cache unavailable-page translations")
 	}
+	for _, required := range []string{"theme-toggle-form", "new FormData(form)", "redirect: 'manual'", "response.type !== 'opaqueredirect'", "nextTheme(live)", "form.submit()"} {
+		if !strings.Contains(string(mainJS), required) {
+			t.Errorf("web client theme-toggle enhancement is missing %q", required)
+		}
+	}
 }
 
 // TestHandleRobotsTxt verifies the default allow rules are rendered.

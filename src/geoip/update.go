@@ -11,8 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/apimgr/timezones/src/common/datasource"
 	"github.com/oschwald/maxminddb-golang"
 )
 
@@ -28,14 +30,59 @@ type dataset struct {
 	url  string
 }
 
+// RemoteSources lists each default GeoIP data and checksum URL for availability checks.
+func RemoteSources() []datasource.Source {
+	updater := NewUpdater(nil, "", "")
+	result := make([]datasource.Source, 0, len(updater.files)*2)
+	for _, item := range updater.files {
+		id := sourceID(item.name)
+		result = append(result,
+			datasource.Source{ID: id, URL: updater.latestURL + item.url},
+			datasource.Source{ID: id, URL: updater.checksumURL + item.url + ".sha256"},
+		)
+	}
+	return result
+}
+
+func sourceID(name string) string {
+	switch name {
+	case ASNFile:
+		return "geoip_asn"
+	case CountryFile:
+		return "geoip_country"
+	case CityIPv4File:
+		return "geoip_city_ipv4"
+	case CityIPv6File:
+		return "geoip_city_ipv6"
+	default:
+		return "geoip_unknown"
+	}
+}
+
+type responseStatusError struct{ code int }
+
+func (err *responseStatusError) Error() string {
+	return fmt.Sprintf("unexpected HTTP status %d", err.code)
+}
+
+func sourceFailure(id, sourceURL string, err error) error {
+	var status *responseStatusError
+	if errors.As(err, &status) && (status.code == http.StatusNotFound || status.code == http.StatusGone) {
+		return &datasource.GoneError{SourceID: id, URL: sourceURL, StatusCode: status.code}
+	}
+	return err
+}
+
 // Updater fetches the canonical ip-location-db assets and their SHA-256 files.
 // Non-HTTPS base URLs are accepted only for explicit local test mirrors.
 type Updater struct {
+	goneMu      sync.Mutex
 	client      *http.Client
 	latestURL   string
 	checksumURL string
 	files       []dataset
 	clock       func() time.Time
+	gone        map[string]datasource.GoneError
 }
 
 // NewUpdater creates an updater. Empty URLs select the canonical GitHub
@@ -54,8 +101,35 @@ func NewUpdater(client *http.Client, latestURL, checksumURL string) *Updater {
 		client: client, latestURL: strings.TrimRight(latestURL, "/") + "/",
 		checksumURL: strings.TrimRight(checksumURL, "/") + "/",
 		files:       []dataset{{ASNFile, "iptoasn-asn.mmdb"}, {CountryFile, "iptoasn-country.mmdb"}, {CityIPv4File, "dbip-city-ipv4.mmdb"}, {CityIPv6File, "dbip-city-ipv6.mmdb"}},
-		clock:       time.Now,
+		clock:       time.Now, gone: make(map[string]datasource.GoneError),
 	}
+}
+
+// GoneSources returns the permanent source removals observed by this updater.
+func (u *Updater) GoneSources() map[string]datasource.GoneError {
+	if u == nil {
+		return nil
+	}
+	u.goneMu.Lock()
+	defer u.goneMu.Unlock()
+	result := make(map[string]datasource.GoneError, len(u.gone))
+	for id, source := range u.gone {
+		result[id] = source
+	}
+	return result
+}
+
+func (u *Updater) goneSource(name string) (datasource.GoneError, bool) {
+	u.goneMu.Lock()
+	defer u.goneMu.Unlock()
+	source, ok := u.gone[name]
+	return source, ok
+}
+
+func (u *Updater) markGone(name string, source *datasource.GoneError) {
+	u.goneMu.Lock()
+	defer u.goneMu.Unlock()
+	u.gone[name] = *source
 }
 
 // Update verifies every dataset and checksum before changing live files. If a
@@ -82,13 +156,40 @@ func (u *Updater) Update(ctx context.Context, dir string) error {
 		return err
 	}
 	for _, item := range u.files {
-		payload, err := u.download(ctx, u.latestURL+item.url, maxDatasetBytes)
-		if err != nil {
-			return fmt.Errorf("download %s: %w", item.name, err)
+		stagedPath := filepath.Join(stage, item.name)
+		if gone, known := u.goneSource(item.name); known {
+			previousPath := filepath.Join(dir, item.name)
+			if err := copyDataset(previousPath, stagedPath, maxDatasetBytes); err != nil {
+				return fmt.Errorf("preserve last-known-good %s after %w: %v", item.name, &gone, err)
+			}
+			reader, err := maxminddb.Open(stagedPath)
+			if err != nil {
+				return fmt.Errorf("validate preserved %s: %w", item.name, err)
+			}
+			if err := reader.Close(); err != nil {
+				return fmt.Errorf("close preserved %s: %w", item.name, err)
+			}
+			continue
 		}
-		checksumPayload, err := u.download(ctx, u.checksumURL+item.url+".sha256", maxChecksumBytes)
+		datasetURL := u.latestURL + item.url
+		payload, err := u.download(ctx, datasetURL, maxDatasetBytes)
 		if err != nil {
-			return fmt.Errorf("download checksum for %s: %w", item.name, err)
+			failure := sourceFailure(sourceID(item.name), datasetURL, err)
+			var gone *datasource.GoneError
+			if errors.As(failure, &gone) {
+				u.markGone(item.name, gone)
+			}
+			return fmt.Errorf("download %s: %w", item.name, failure)
+		}
+		checksumURL := u.checksumURL + item.url + ".sha256"
+		checksumPayload, err := u.download(ctx, checksumURL, maxChecksumBytes)
+		if err != nil {
+			failure := sourceFailure(sourceID(item.name), checksumURL, err)
+			var gone *datasource.GoneError
+			if errors.As(failure, &gone) {
+				u.markGone(item.name, gone)
+			}
+			return fmt.Errorf("download checksum for %s: %w", item.name, failure)
 		}
 		want, err := parseChecksum(checksumPayload)
 		if err != nil {
@@ -113,6 +214,36 @@ func (u *Updater) Update(ctx context.Context, dir string) error {
 	return u.install(stage, dir)
 }
 
+func copyDataset(source, destination string, limit int64) error {
+	input, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	output, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(output, io.LimitReader(input, limit+1)); err != nil {
+		_ = output.Close()
+		return err
+	}
+	info, err := output.Stat()
+	if err != nil {
+		_ = output.Close()
+		return err
+	}
+	if info.Size() > limit {
+		_ = output.Close()
+		return errors.New("preserved source exceeds the size limit")
+	}
+	if err := output.Sync(); err != nil {
+		_ = output.Close()
+		return err
+	}
+	return output.Close()
+}
+
 func (u *Updater) download(ctx context.Context, url string, limit int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -124,7 +255,7 @@ func (u *Updater) download(ctx context.Context, url string, limit int64) ([]byte
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected HTTP status %d", resp.StatusCode)
+		return nil, &responseStatusError{code: resp.StatusCode}
 	}
 	payload, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {

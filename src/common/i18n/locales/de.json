@@ -966,6 +966,15 @@
     "service_disable": "Dienst stoppen und deaktivieren",
     "service_uninstall": "Dienst stoppen, deaktivieren und entfernen"
   },
+  "cli": {
+    "running_in_mode_label": "Betriebsmodus",
+    "banner_onion_label": "Tor",
+    "banner_i2p_label": "I2P",
+    "banner_smtp_label": "SMTP",
+    "banner_listening_label": "Wird bereitgestellt unter",
+    "banner_started_label": "Server gestartet am",
+    "banner_admin_token_label": "Admin-Token (einmal angezeigt)"
+  },
   "homepage": {
     "title": "{project_name}",
     "description": "Willkommen bei der Zeitzonenreferenz.",

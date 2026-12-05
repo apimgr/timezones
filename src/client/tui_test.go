@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -48,6 +49,20 @@ func TestTUIModelWindowAndNavigation(t *testing.T) {
 	view := model.View()
 	if !strings.Contains(view, cliText("en", "tui_menu_title")) || !strings.Contains(view, cliText("en", "tui_menu_help")) {
 		t.Fatalf("menu view omitted title or help: %q", view)
+	}
+}
+
+func TestTUIHeaderUsesSharedCLIStartupBanner(t *testing.T) {
+	cfg := viper.New()
+	cfg.Set("output.emoji", true)
+	cfg.Set("output.color", "off")
+	client := newAPIClient("https://timezones.example", "v1", "", time.Second, 0, 0)
+	model := newTUIModel(client, cfg, "en")
+	view := model.View()
+	for _, line := range []string{filepath.Base(os.Args[0]) + " · " + Version, "Server: https://timezones.example"} {
+		if !strings.Contains(view, line) {
+			t.Errorf("TUI header omitted shared banner line %q: %q", line, view)
+		}
 	}
 }
 

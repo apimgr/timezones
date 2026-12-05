@@ -966,6 +966,15 @@
     "service_disable": "Stop and disable the service",
     "service_uninstall": "Stop, disable, and remove the service"
   },
+  "cli": {
+    "running_in_mode_label": "Running in mode",
+    "banner_onion_label": "Tor",
+    "banner_i2p_label": "I2P",
+    "banner_smtp_label": "SMTP",
+    "banner_listening_label": "Listening on",
+    "banner_started_label": "Server started on",
+    "banner_admin_token_label": "Admin token (shown once)"
+  },
   "homepage": {
     "title": "{project_name}",
     "description": "Welcome to the Timezones reference.",

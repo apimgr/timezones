@@ -26,6 +26,12 @@ func resetGlobalState(t *testing.T) {
 // struct to catch accidental default-value regressions.
 func TestDefaultConfig(t *testing.T) {
 	cfg := DefaultConfig()
+	if value, ok := valueAt(cfg.Values, "output.emoji"); !ok || value != true {
+		t.Errorf("output.emoji default = %v, want true", value)
+	}
+	if value, ok := valueAt(cfg.Values, "output.color"); !ok || value != true {
+		t.Errorf("output.color default = %v, want true", value)
+	}
 
 	if cfg.Server.Address != "[::]" {
 		t.Errorf("Server.Address = %q, want %q", cfg.Server.Address, "[::]")
@@ -91,6 +97,13 @@ func TestLoad(t *testing.T) {
 		}
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("Load() did not create config file: %v", err)
+		}
+		generated, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read generated config: %v", err)
+		}
+		if !strings.Contains(string(generated), "output:\n  color: true\n  emoji: true") {
+			t.Errorf("generated config does not document terminal output defaults: %s", generated)
 		}
 	})
 
@@ -446,22 +459,22 @@ func TestInvalidHigherLayersFallBackToValidLowerLayer(t *testing.T) {
 func TestEmptyValuesFallThroughUnlessTheirDefinitionAssignsMeaning(t *testing.T) {
 	defaults := defaultValues()
 	base := map[string]any{"server": map[string]any{
-		"mode":  "debug",
-		"port":  "8080",
-		"seo":   map[string]any{"canonical": "https://example.org"},
-		"geoip": map[string]any{"allow_countries": []any{"US"}},
+		"mode":   "debug",
+		"port":   "8080",
+		"seo":    map[string]any{"canonical": "https://example.org"},
+		"geoip":  map[string]any{"allow_countries": []any{"US"}},
 		"update": map[string]any{"cli_min_version": "1.2.3"},
-		"logs": map[string]any{"audit": map[string]any{"group": "wheel"}},
-		"tor": map[string]any{"binary": "/usr/bin/tor"},
+		"logs":   map[string]any{"audit": map[string]any{"group": "wheel"}},
+		"tor":    map[string]any{"binary": "/usr/bin/tor"},
 	}}
 	overlay := map[string]any{"server": map[string]any{
-		"mode":  "",
-		"port":  "",
-		"seo":   map[string]any{"canonical": ""},
-		"geoip": map[string]any{"allow_countries": []any{}},
+		"mode":   "",
+		"port":   "",
+		"seo":    map[string]any{"canonical": ""},
+		"geoip":  map[string]any{"allow_countries": []any{}},
 		"update": map[string]any{"cli_min_version": ""},
-		"logs": map[string]any{"audit": map[string]any{"group": ""}},
-		"tor": map[string]any{"binary": ""},
+		"logs":   map[string]any{"audit": map[string]any{"group": ""}},
+		"tor":    map[string]any{"binary": ""},
 	}}
 	origins := map[string]sourceInfo{}
 	values := mergeValues(defaults, base, defaults, "", origins, nil, "server.yml")

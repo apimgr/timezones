@@ -61,6 +61,9 @@ type Manager struct {
 var controlCharacters = regexp.MustCompile(`[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]`)
 var sizePattern = regexp.MustCompile(`^(\d+)(MB|GB)$`)
 
+// ConsoleMu coordinates decorated console output with ordinary log lines.
+var ConsoleMu sync.Mutex
+
 func Open(dir string, values map[string]any, debug bool) (*Manager, error) {
 	m := &Manager{dir: dir, debug: debug}
 	if err := m.Configure(values, debug); err != nil {
@@ -249,6 +252,8 @@ func (m *Manager) Log(level, message string) error {
 			}
 		}
 	}
+	ConsoleMu.Lock()
+	defer ConsoleMu.Unlock()
 	_, err := fmt.Fprintf(os.Stderr, "%s\n", message)
 	return err
 }
@@ -274,9 +279,12 @@ func (m *Manager) Request(r Request) error {
 		return m.Log("ERROR", fmt.Sprintf("%s %s returned HTTP %d", r.Method, r.Path, r.Status))
 	}
 	if !isHealthRequest(r.Method, r.Path) {
+		ConsoleMu.Lock()
 		if _, err := fmt.Fprintln(os.Stderr, clean(line)); err != nil {
+			ConsoleMu.Unlock()
 			return err
 		}
+		ConsoleMu.Unlock()
 	}
 	if r.Status >= 400 {
 		return m.Log("ERROR", fmt.Sprintf("%s %s returned HTTP %d", r.Method, r.Path, r.Status))

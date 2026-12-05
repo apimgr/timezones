@@ -3661,7 +3661,7 @@ func collectLegacyComments(node *yaml.Node, before, after map[string]any, prefix
 		newMap, newIsMap := newValue.(map[string]any)
 		target := legacyCommentTarget(path)
 		if target != "" && (!existsAfter || (newIsMap && len(newMap) == 0)) {
-				mergeLegacyComment(comments, target, keyNode, valueNode)
+			mergeLegacyComment(comments, target, keyNode, valueNode)
 			if oldIsMap && valueNode.Kind == yaml.MappingNode {
 				collectRenamedLegacyComments(valueNode, oldMap, path, comments)
 			}
@@ -3776,41 +3776,41 @@ func configYAMLValueNode(root *yaml.Node, dotted string) *yaml.Node {
 
 func legacyCommentTarget(path string) string {
 	exact := map[string]string{
-		"server.logging.access_format": "server.logs.access.format",
-		"server.logging.level": "server.logs.level",
-		"server.web.cookie_consent.message": "server.privacy.consent.message",
-		"server.web.cookie_consent.policy_url": "server.privacy.consent.policy.url",
-		"server.security_headers.hsts": "web.hsts.enabled",
-		"server.security_headers.hsts_max_age": "web.hsts.max_age_seconds",
+		"server.logging.access_format":                 "server.logs.access.format",
+		"server.logging.level":                         "server.logs.level",
+		"server.web.cookie_consent.message":            "server.privacy.consent.message",
+		"server.web.cookie_consent.policy_url":         "server.privacy.consent.policy.url",
+		"server.security_headers.hsts":                 "web.hsts.enabled",
+		"server.security_headers.hsts_max_age":         "web.hsts.max_age_seconds",
 		"server.security_headers.hsts_max_age_seconds": "web.hsts.max_age_seconds",
-		"server.logging": "server.logs",
-		"server.schedule": "server.scheduler.tasks",
-		"server.web": "web",
-		"server.security_headers": "web.headers",
-		"database.type": "server.database.driver",
-		"database.primary.type": "server.database.driver",
-		"server.seo.default_title": "server.branding.title",
-		"server.seo.default_description": "server.branding.description",
-		"server.seo.opengraph.image": "server.seo.og_image",
-		"server.seo.twitter.site": "server.seo.twitter_handle",
-		"server.branding.logo_url": "server.branding.logo",
-		"server.branding.favicon_url": "server.branding.favicon",
-		"server.branding.primary_color": "web.ui.accent",
-		"server.branding.footer_text": "server.branding.content.footer.body",
-		"web.footer.custom_html": "server.branding.content.footer.body",
-		"server.pages.about.content": "server.branding.content.about.body",
-		"server.pages.privacy.content": "server.branding.content.privacy.body",
-		"server.pages.terms.content": "server.branding.content.terms.body",
-		"server.title": "server.branding.title",
-		"server.description": "server.branding.description",
-		"server.admin.email": "server.contact.admin.email",
-		"web.favicon_url": "server.branding.favicon",
-		"web.ui.favicon": "server.branding.favicon",
-		"web.ui.logo": "server.branding.logo",
-		"server.https_port": "server.port",
-		"server.ssl.dns01.provider": "server.ssl.letsencrypt.dns_provider",
-		"server.ssl.letsencrypt.provider": "server.ssl.letsencrypt.dns_provider",
-		"server.ssl.dns01.credentials_encrypted": "server.ssl.letsencrypt.dns_credentials",
+		"server.logging":                               "server.logs",
+		"server.schedule":                              "server.scheduler.tasks",
+		"server.web":                                   "web",
+		"server.security_headers":                      "web.headers",
+		"database.type":                                "server.database.driver",
+		"database.primary.type":                        "server.database.driver",
+		"server.seo.default_title":                     "server.branding.title",
+		"server.seo.default_description":               "server.branding.description",
+		"server.seo.opengraph.image":                   "server.seo.og_image",
+		"server.seo.twitter.site":                      "server.seo.twitter_handle",
+		"server.branding.logo_url":                     "server.branding.logo",
+		"server.branding.favicon_url":                  "server.branding.favicon",
+		"server.branding.primary_color":                "web.ui.accent",
+		"server.branding.footer_text":                  "server.branding.content.footer.body",
+		"web.footer.custom_html":                       "server.branding.content.footer.body",
+		"server.pages.about.content":                   "server.branding.content.about.body",
+		"server.pages.privacy.content":                 "server.branding.content.privacy.body",
+		"server.pages.terms.content":                   "server.branding.content.terms.body",
+		"server.title":                                 "server.branding.title",
+		"server.description":                           "server.branding.description",
+		"server.admin.email":                           "server.contact.admin.email",
+		"web.favicon_url":                              "server.branding.favicon",
+		"web.ui.favicon":                               "server.branding.favicon",
+		"web.ui.logo":                                  "server.branding.logo",
+		"server.https_port":                            "server.port",
+		"server.ssl.dns01.provider":                    "server.ssl.letsencrypt.dns_provider",
+		"server.ssl.letsencrypt.provider":              "server.ssl.letsencrypt.dns_provider",
+		"server.ssl.dns01.credentials_encrypted":       "server.ssl.letsencrypt.dns_credentials",
 		"server.ssl.letsencrypt.credentials_encrypted": "server.ssl.letsencrypt.dns_credentials",
 	}
 	if target, ok := exact[path]; ok {
@@ -4106,6 +4106,7 @@ func fileValueSource(file string, line int) ValueSource {
 
 func defaultValues() map[string]any {
 	values := map[string]any{
+		"output": map[string]any{"color": true, "emoji": true},
 		"server": map[string]any{
 			"token": "",
 			"port":  "", "fqdn": "", "address": "[::]", "mode": "production",
@@ -4229,7 +4230,7 @@ func webhookDefaults() map[string]any {
 }
 
 func defaultServerYAML() string {
-	return "# Base configuration. Files in server.d/ override it, credentials are in secrets.yml; see docs/configuration.md.\n\nserver:\n  port: \"\"\n  fqdn: \"\"\n  address: \"[::]\"\n  mode: production\n  api_version: v1\n  baseurl: /\n  pidfile: true\n  daemonize: false\n"
+	return "# Base configuration. Files in server.d/ override it, credentials are in secrets.yml; see docs/configuration.md.\n\noutput:\n  color: true\n  emoji: true\n\nserver:\n  port: \"\"\n  fqdn: \"\"\n  address: \"[::]\"\n  mode: production\n  api_version: v1\n  baseurl: /\n  pidfile: true\n  daemonize: false\n"
 }
 
 func writeYAMLAtomic(path string, value any, header string) error {
@@ -4347,7 +4348,7 @@ func orderedYAMLNode(value any) (*yaml.Node, error) {
 }
 
 func configKeyOrder(key string) int {
-	for index, known := range []string{"server", "port", "fqdn", "address", "mode", "api_version", "baseurl", "pidfile", "daemonize", "debug", "database", "cache", "ssl", "trusted_proxies", "branding", "seo", "ui", "web", "pages", "contact", "privacy", "security", "rate_limit", "limits", "logs", "metrics", "notifications", "tor", "i2p", "scheduler", "update", "backup", "restore", "cli", "data"} {
+	for index, known := range []string{"server", "port", "fqdn", "address", "mode", "api_version", "baseurl", "pidfile", "daemonize", "debug", "database", "cache", "ssl", "trusted_proxies", "branding", "seo", "ui", "web", "pages", "contact", "privacy", "security", "rate_limit", "limits", "logs", "metrics", "notifications", "tor", "i2p", "scheduler", "update", "backup", "restore", "cli", "data", "output"} {
 		if key == known {
 			return index
 		}
