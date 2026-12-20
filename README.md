@@ -24,14 +24,32 @@ are static; current local time is calculated from IANA timezone rules.
 
 ## Production
 
-### Docker Compose
+### Docker (Recommended)
 
-The provided Compose setup runs the API and Valkey cache. It stores configuration
-and data in `docker/volumes/` and binds the published port to Docker's bridge
-gateway as configured in the compose file.
+Run the published image from a dedicated deployment directory. The bind mount
+keeps configuration and runtime data outside the source checkout.
 
 ```sh
-docker compose -f docker/docker-compose.yml up -d
+mkdir -p /opt/timezones && cd /opt/timezones
+docker run -d \
+  --name timezones \
+  --restart unless-stopped \
+  -p 172.17.0.1:64580:80 \
+  -v ./volumes/config:/config:z \
+  -v ./volumes/data:/data:z \
+  ghcr.io/apimgr/timezones:latest
+```
+
+### Docker Compose
+
+The Compose setup runs the API and Valkey cache. It stores configuration and
+data in the deployment directory and binds the published port to Docker's
+bridge gateway.
+
+```sh
+mkdir -p /opt/timezones && cd /opt/timezones
+curl -q -LSsf -o docker-compose.yml https://raw.githubusercontent.com/apimgr/timezones/main/docker/docker-compose.yml
+docker compose up -d
 ```
 
 The production image listens on port 80 and includes `tor` and `i2pd`. Tor is

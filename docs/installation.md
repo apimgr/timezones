@@ -1,11 +1,27 @@
 # Installation
 
+## Docker (Recommended)
+
+Run the published image from a dedicated deployment directory. Keep its
+configuration and runtime data outside the source checkout.
+
+```bash
+mkdir -p /opt/timezones && cd /opt/timezones
+docker run -d \
+  --name timezones \
+  --restart unless-stopped \
+  -p 172.17.0.1:64580:80 \
+  -v ./volumes/config:/config:z \
+  -v ./volumes/data:/data:z \
+  ghcr.io/apimgr/timezones:latest
+```
+
 ## Docker Compose
 
 The production image listens on port 80 and includes Tor and I2P packages. The
 provided Compose setup starts the API with Valkey, stores configuration and
-data under `docker/volumes/`, and binds the host port to the Docker bridge
-gateway.
+data under the deployment directory, and binds the host port to the Docker
+bridge gateway.
 
 The container stores configuration in `/config/timezones`, application data
 and cache in `/data/timezones`, logs in `/data/log/timezones`, SQLite data in
@@ -13,7 +29,9 @@ and cache in `/data/timezones`, logs in `/data/log/timezones`, SQLite data in
 the Compose configuration and data mounts.
 
 ```bash
-docker compose -f docker/docker-compose.yml up -d
+mkdir -p /opt/timezones && cd /opt/timezones
+curl -q -LSsf -o docker-compose.yml https://raw.githubusercontent.com/apimgr/timezones/main/docker/docker-compose.yml
+docker compose up -d
 ```
 
 The container starts a managed Tor hidden service when the `tor` binary is
