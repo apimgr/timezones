@@ -75,6 +75,7 @@ var (
 	ErrInvalidPath   = errors.New("invalid path characters")
 	ErrPathTooLong   = errors.New("path exceeds maximum length")
 	validPathSegment = regexp.MustCompile(`^[a-z0-9_-]+$`)
+	validFileSegment = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 )
 
 func normalizePath(input string) string {
@@ -124,6 +125,49 @@ func SafePath(input string) (string, error) {
 		return "", err
 	}
 	return normalizePath(input), nil
+}
+
+// SafeResourcePath validates a relative resource path without changing case
+// or file-name dots.
+func SafeResourcePath(input string) (string, error) {
+	if len(input) > 2048 || strings.Contains(input, "\\") {
+		return "", ErrPathTraversal
+	}
+	var kept []string
+	for _, segment := range strings.Split(strings.Trim(input, "/"), "/") {
+		if segment == "" {
+			continue
+		}
+		if len(segment) > 255 || !validFileSegment.MatchString(segment) {
+			return "", ErrInvalidPath
+		}
+		kept = append(kept, segment)
+	}
+	if len(kept) == 0 {
+		return "", ErrInvalidPath
+	}
+	return strings.Join(kept, "/"), nil
+}
+
+// SafeFilePath returns an absolute path contained within baseDir.
+func SafeFilePath(baseDir, userPath string) (string, error) {
+	safe, err := SafeResourcePath(userPath)
+	if err != nil {
+		return "", err
+	}
+	fullPath := filepath.Join(baseDir, safe)
+	absPath, err := filepath.Abs(fullPath)
+	if err != nil {
+		return "", err
+	}
+	absBase, err := filepath.Abs(baseDir)
+	if err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(absPath, absBase+string(filepath.Separator)) && absPath != absBase {
+		return "", ErrPathTraversal
+	}
+	return absPath, nil
 }
 
 // SafeDirPath validates a directory override while preserving absolute paths.

@@ -3,6 +3,7 @@ package paths
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -26,6 +27,42 @@ func TestSafePath(t *testing.T) {
 		if got, err := SafePath(input); err == nil {
 			t.Errorf("SafePath(%q) = %q, nil; want an error", input, got)
 		}
+	}
+}
+
+func TestSafeResourcePath(t *testing.T) {
+	for _, test := range []struct {
+		input string
+		want  string
+	}{
+		{input: "/static/css/main.css", want: "static/css/main.css"},
+		{input: "Report_2024.PDF", want: "Report_2024.PDF"},
+		{input: "assets//icons/logo.svg", want: "assets/icons/logo.svg"},
+	} {
+		got, err := SafeResourcePath(test.input)
+		if err != nil || got != test.want {
+			t.Errorf("SafeResourcePath(%q) = %q, %v; want %q, nil", test.input, got, err, test.want)
+		}
+	}
+	for _, input := range []string{"", ".", "..", "../secret", "assets/../secret", "\\secret", ".hidden", strings.Repeat("a", 256)} {
+		if got, err := SafeResourcePath(input); err == nil {
+			t.Errorf("SafeResourcePath(%q) = %q, nil; want an error", input, got)
+		}
+	}
+}
+
+func TestSafeFilePath(t *testing.T) {
+	base := t.TempDir()
+	got, err := SafeFilePath(base, "reports/Report_2024.pdf")
+	if err != nil {
+		t.Fatalf("SafeFilePath() error = %v", err)
+	}
+	want := filepath.Join(base, "reports", "Report_2024.pdf")
+	if got != want {
+		t.Errorf("SafeFilePath() = %q, want %q", got, want)
+	}
+	if _, err := SafeFilePath(base, "../outside"); err == nil {
+		t.Error("SafeFilePath() accepted traversal")
 	}
 }
 

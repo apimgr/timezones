@@ -461,7 +461,12 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 
 	dbStore, err := openDatabaseAt(cfg, *dataDir, databaseDir, legacySecrets)
 	if err != nil {
-		log.Printf("ERROR: database initialization failed; entering database maintenance mode")
+		var schemaError *database.SchemaMigrationError
+		if errors.As(err, &schemaError) {
+			log.Printf("ERROR: %v; entering database maintenance mode", schemaError)
+		} else {
+			log.Printf("ERROR: database initialization failed; entering database maintenance mode")
+		}
 		retry := func() (*database.Store, error) {
 			return openDatabaseAt(cfg, *dataDir, databaseDir, legacySecrets)
 		}

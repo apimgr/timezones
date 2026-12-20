@@ -980,9 +980,31 @@ func TestHandleServiceWorker(t *testing.T) {
 			t.Errorf("service worker is missing %q", required)
 		}
 	}
+	if rec.Header().Get("Cache-Control") != "no-cache" || rec.Header().Get("ETag") == "" {
+		t.Errorf("service worker Cache-Control = %q", rec.Header().Get("Cache-Control"))
+	}
+	conditional := httptest.NewRequest(http.MethodGet, "/sw.js", nil)
+	conditional.Header.Set("If-None-Match", `"stale-worker"`)
+	conditionalRecorder := httptest.NewRecorder()
+	serveTestRequest(s, conditionalRecorder, conditional)
+	if conditionalRecorder.Code != http.StatusOK {
+		t.Errorf("stale conditional service worker status = %d, want 200", conditionalRecorder.Code)
+	}
+	current := httptest.NewRequest(http.MethodGet, "/sw.js", nil)
+	current.Header.Set("If-None-Match", rec.Header().Get("ETag"))
+	currentRecorder := httptest.NewRecorder()
+	serveTestRequest(s, currentRecorder, current)
+	if currentRecorder.Code != http.StatusNotModified {
+		t.Errorf("current conditional service worker status = %d, want 304", currentRecorder.Code)
+	}
 	mainJS, err := staticFS.ReadFile("static/js/main.js")
 	if err != nil || !strings.Contains(string(mainJS), "navigator.serviceWorker.register(`${mainBaseURL}/sw.js`") || !strings.Contains(string(mainJS), "offline-unavailable-message") {
 		t.Error("web client does not register the service worker or cache unavailable-page translations")
+	}
+	for _, required := range []string{"updateViaCache: 'none'", "registration.update()", "visibilitychange", "getRegistrations()", "name.startsWith('timezones-')", "content=\"required\""} {
+		if !strings.Contains(string(mainJS), required) {
+			t.Errorf("web client service-worker lifecycle is missing %q", required)
+		}
 	}
 	for _, required := range []string{"theme-toggle-form", "new FormData(form)", "redirect: 'manual'", "response.type !== 'opaqueredirect'", "nextTheme(live)", "form.submit()"} {
 		if !strings.Contains(string(mainJS), required) {

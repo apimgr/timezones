@@ -296,6 +296,11 @@ func (s *Server) apiPrefix() string {
 
 // setupMiddleware configures global middleware
 func (s *Server) setupMiddleware() {
+	s.router.Use(RequestIDMiddleware)
+	s.router.Use(s.realIPMiddleware)
+	s.router.Use(s.requestLoggingMiddleware)
+	s.router.Use(URLNormalizeMiddleware)
+	s.router.Use(PathSecurityMiddleware)
 	s.router.Use(s.apiRootSlashRedirect)
 	s.router.Use(s.metricsMiddleware)
 	s.router.Use(s.buildHeaderMiddleware)
@@ -303,22 +308,10 @@ func (s *Server) setupMiddleware() {
 	// Recovery from panics
 	s.router.Use(middleware.Recoverer)
 
-	// Request ID
-	s.router.Use(middleware.RequestID)
-
-	// Real IP (chi's middleware.RealIP is deprecated: it trusts forwarded
-	// headers unconditionally, which allows IP spoofing. Only trust them
-	// when the immediate TCP peer is a private/loopback address, per
-	// AI.md PART 12 "Trusted Proxies".)
-	s.router.Use(s.realIPMiddleware)
 	s.router.Use(s.languageMiddleware)
 
 	// Negotiate JSON, browser HTML, and non-interactive text responses.
 	s.router.Use(s.contentNegotiationMiddleware)
-
-	// Request logging applies the configured access format and suppresses
-	// successful health checks in every mode.
-	s.router.Use(s.requestLoggingMiddleware)
 
 	// Timeout
 	s.router.Use(middleware.Timeout(30 * time.Second))
@@ -599,7 +592,11 @@ func (s *Server) assetStamp() string {
 
 func (s *Server) serveStaticAsset(w http.ResponseWriter, r *http.Request) {
 	stamp := s.assetStamp()
-	assetPath := strings.TrimPrefix(r.URL.Path, "/static/")
+	assetPath, err := paths.SafeResourcePath(strings.TrimPrefix(r.URL.Path, "/static/"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
 	asset, err := staticAssets.Open(assetPath)
 	if err != nil {
 		w.Header().Set("Cache-Control", "no-store")

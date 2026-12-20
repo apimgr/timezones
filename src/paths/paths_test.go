@@ -129,6 +129,15 @@ func TestGetLogsDirDefault(t *testing.T) {
 	}
 }
 
+func TestUserLogsDirectory(t *testing.T) {
+	home := filepath.Join(string(filepath.Separator), "home", "tester")
+	got := userLogsDirectory(home, "myapp")
+	want := filepath.Join(home, ".local", "log", OrgName, "myapp")
+	if got != want {
+		t.Errorf("userLogsDirectory() = %q, want %q", got, want)
+	}
+}
+
 func TestGetCacheAndBackupDirOverrides(t *testing.T) {
 	clearEnv(t)
 	if err := os.Setenv("CACHE_DIR", "/tmp/custom-cache"); err != nil {

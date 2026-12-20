@@ -154,9 +154,14 @@ func GetLogsDir(appName string) string {
 			// Root user: /var/log/orgname/appname
 			return filepath.Join("/var/log", OrgName, appName)
 		}
-		// Regular user: ~/.local/share/orgname/appname/logs
-		return filepath.Join(GetDataDir(appName), "logs")
+		// Regular user: ~/.local/log/orgname/appname
+		homeDir, _ := os.UserHomeDir()
+		return userLogsDirectory(homeDir, appName)
 	}
+}
+
+func userLogsDirectory(homeDir, appName string) string {
+	return filepath.Join(homeDir, ".local", "log", OrgName, appName)
 }
 
 // EnsureDir creates a directory if it doesn't exist

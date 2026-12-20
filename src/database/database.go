@@ -71,6 +71,20 @@ type Store struct {
 	request24h         int64
 }
 
+// SchemaMigrationError reports safe schema context without exposing driver errors or connection URLs.
+type SchemaMigrationError struct {
+	Table     string
+	Statement string
+}
+
+func (e *SchemaMigrationError) Error() string {
+	return fmt.Sprintf("schema migration failed for table %s using statement %q", e.Table, e.Statement)
+}
+
+func schemaMigrationError(table, statement string) error {
+	return &SchemaMigrationError{Table: table, Statement: statement}
+}
+
 // RateLimit is the persisted sliding-window counter row.
 type RateLimit struct {
 	Key                    string
@@ -298,7 +312,7 @@ func (s *Store) openMirror(ctx context.Context, opts Options, remoteOffline bool
 		return err
 	}
 	if err := os.Chmod(mirrorPath, 0600); err != nil {
-			_ = mirror.Close()
+		_ = mirror.Close()
 		return fmt.Errorf("set database mirror permissions: %w", err)
 	}
 	if remoteOffline {
@@ -604,52 +618,91 @@ func isBusy(err error) bool {
 func (s *Store) EnsureSchema(ctx context.Context) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
 		statements := schema(s.driver)
+		// Phase 1 creates every table before migrations and indexes use its columns.
 		for _, stmt := range statements {
 			if strings.Contains(stmt, "CREATE TABLE") {
 				if _, err := tx.ExecContext(ctx, stmt); err != nil {
-					return fmt.Errorf("ensure database table: %w", err)
+					fields := strings.Fields(stmt)
+					table := "unknown"
+					if len(fields) > 5 {
+						table = fields[5]
+					}
+					return schemaMigrationError(table, stmt)
 				}
 			}
 		}
+		// Phase 2 applies canonical renames and adds every column missing from older releases.
 		for _, rename := range []struct{ table, old, new string }{{"scheduler_tasks", "task_id", "id"}, {"scheduler_tasks", "task_name", "name"}, {"scheduler_history", "ran_at", "started_at"}} {
 			hasOld, e := hasColumn(ctx, tx, TableName(s.driver, rename.table), rename.old)
 			if e != nil {
-				return e
+				return schemaMigrationError(TableName(s.driver, rename.table), "PRAGMA table_info")
 			}
 			hasNew, e := hasColumn(ctx, tx, TableName(s.driver, rename.table), rename.new)
 			if e != nil {
-				return e
+				return schemaMigrationError(TableName(s.driver, rename.table), "PRAGMA table_info")
 			}
 			if hasOld && !hasNew {
-				if _, e = tx.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s", TableName(s.driver, rename.table), rename.old, rename.new)); e != nil {
-					return fmt.Errorf("rename canonical database column: %w", e)
+				statement := fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s", TableName(s.driver, rename.table), rename.old, rename.new)
+				if _, e = tx.ExecContext(ctx, statement); e != nil {
+					return schemaMigrationError(TableName(s.driver, rename.table), statement)
 				}
 			}
 		}
 		for _, column := range []struct{ table, name, definition string }{
-			{"scheduler_tasks", "id", "TEXT"}, {"scheduler_tasks", "name", "TEXT NOT NULL DEFAULT ''"}, {"scheduler_tasks", "enabled", "INTEGER NOT NULL DEFAULT 1"}, {"scheduler_tasks", "schedule", "TEXT NOT NULL DEFAULT ''"}, {"scheduler_tasks", "last_run", "INTEGER"}, {"scheduler_tasks", "next_run", "INTEGER"}, {"scheduler_tasks", "last_status", "TEXT"}, {"scheduler_tasks", "last_error", "TEXT"}, {"scheduler_tasks", "run_count", "INTEGER NOT NULL DEFAULT 0"}, {"scheduler_tasks", "fail_count", "INTEGER NOT NULL DEFAULT 0"},
+			{"scheduler_tasks", "id", "TEXT"}, {"scheduler_tasks", "name", "TEXT NOT NULL DEFAULT ''"}, {"scheduler_tasks", "enabled", "INTEGER NOT NULL DEFAULT 1"}, {"scheduler_tasks", "schedule", "TEXT NOT NULL DEFAULT ''"}, {"scheduler_tasks", "last_run", "INTEGER"}, {"scheduler_tasks", "next_run", "INTEGER"}, {"scheduler_tasks", "last_status", "TEXT"}, {"scheduler_tasks", "last_error", "TEXT"}, {"scheduler_tasks", "run_count", "INTEGER NOT NULL DEFAULT 0"}, {"scheduler_tasks", "fail_count", "INTEGER NOT NULL DEFAULT 0"}, {"scheduler_tasks", "locked_by", "TEXT"}, {"scheduler_tasks", "locked_at", "INTEGER"},
 			{"scheduler_history", "task_id", "TEXT NOT NULL DEFAULT ''"}, {"scheduler_history", "started_at", "INTEGER NOT NULL DEFAULT 0"}, {"scheduler_history", "finished_at", "INTEGER"}, {"scheduler_history", "status", "TEXT NOT NULL DEFAULT 'running'"}, {"scheduler_history", "error", "TEXT"}, {"scheduler_history", "duration_ms", "INTEGER"},
+			{"security_reports", "id_window", "BIGINT"},
 		} {
 			table := TableName(s.driver, column.table)
 			exists, e := hasColumn(ctx, tx, table, column.name)
 			if e != nil {
-				return e
+				return schemaMigrationError(table, "PRAGMA table_info")
 			}
 			if !exists {
-				if _, e = tx.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column.name, column.definition)); e != nil && !isColumnExists(e) {
-					return fmt.Errorf("add canonical database column: %w", e)
+				statement := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column.name, column.definition)
+				if _, e = tx.ExecContext(ctx, statement); e != nil && !isColumnExists(e) {
+					return schemaMigrationError(table, statement)
 				}
 			}
 		}
-		for _, stmt := range statements {
-			if strings.Contains(stmt, "CREATE INDEX") {
-				if _, err := tx.ExecContext(ctx, stmt); err != nil {
-					return fmt.Errorf("ensure database index: %w", err)
-				}
+		// Phase 3 migrates stored values only after all columns exist.
+		reports := TableName(s.driver, "security_reports")
+		hasWindow, err := hasColumn(ctx, tx, reports, "id_window")
+		if err != nil {
+			return schemaMigrationError(reports, "PRAGMA table_info")
+		}
+		if hasWindow {
+			unixSeconds := "CAST(strftime('%s', created_at) AS INTEGER)"
+			floorWindow := "CASE WHEN " + unixSeconds + " < 0 AND " + unixSeconds + " % 172800 != 0 THEN " + unixSeconds + " / 172800 - 1 ELSE " + unixSeconds + " / 172800 END"
+			if _, err = tx.ExecContext(ctx, "UPDATE "+reports+" SET id_window = "+floorWindow+" WHERE id_window IS NULL AND strftime('%s', created_at) IS NOT NULL"); err != nil {
+				return schemaMigrationError(reports, "UPDATE id_window from created_at")
+			}
+			var invalid int
+			if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+reports+" WHERE id_window IS NULL").Scan(&invalid); err != nil {
+				return schemaMigrationError(reports, "SELECT COUNT(*) WHERE id_window IS NULL")
+			}
+			if invalid != 0 {
+				return schemaMigrationError(reports, "UPDATE id_window from created_at left unparseable rows")
 			}
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO "+TableName(s.driver, "request_metrics")+"(id,requests_total) VALUES(1,0) ON CONFLICT(id) DO NOTHING"); err != nil {
-			return fmt.Errorf("initialize request metrics: %w", err)
+			return schemaMigrationError(TableName(s.driver, "request_metrics"), "INSERT initial metrics row")
+		}
+		// Phase 4 creates indexes after the columns they name are present.
+		for _, stmt := range statements {
+			if strings.Contains(stmt, "CREATE INDEX") || strings.Contains(stmt, "CREATE UNIQUE INDEX") {
+				if _, err := tx.ExecContext(ctx, stmt); err != nil {
+					fields := strings.Fields(stmt)
+					table := "unknown"
+					for i, field := range fields {
+						if strings.EqualFold(field, "ON") && i+1 < len(fields) {
+							table = strings.TrimSuffix(strings.SplitN(fields[i+1], "(", 2)[0], ";")
+							break
+						}
+					}
+					return schemaMigrationError(table, stmt)
+				}
+			}
 		}
 		return nil
 	})
@@ -735,7 +788,7 @@ func schema(driver string) []string {
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (operator_id TEXT NOT NULL,operation TEXT NOT NULL,last_at INTEGER NOT NULL,PRIMARY KEY(operator_id,operation));`, t("security_operation_limits")),
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id VARCHAR(32) PRIMARY KEY,answer_hash VARCHAR(64) NOT NULL,expires_at TIMESTAMP NOT NULL);`, t("captcha_challenges")),
 		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s(expires_at);`, t("idx_captcha_challenges_expires"), t("captcha_challenges")),
-		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id TEXT PRIMARY KEY,name TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,schedule TEXT NOT NULL,last_run INTEGER,next_run INTEGER,last_status TEXT,last_error TEXT,run_count INTEGER NOT NULL DEFAULT 0,fail_count INTEGER NOT NULL DEFAULT 0);`, t("scheduler_tasks")),
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id TEXT PRIMARY KEY,name TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,schedule TEXT NOT NULL,last_run INTEGER,next_run INTEGER,last_status TEXT,last_error TEXT,run_count INTEGER NOT NULL DEFAULT 0,fail_count INTEGER NOT NULL DEFAULT 0,locked_by TEXT,locked_at INTEGER);`, t("scheduler_tasks")),
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id INTEGER PRIMARY KEY CHECK(id=1),requests_total INTEGER NOT NULL DEFAULT 0);`, t("request_metrics")),
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (hour_start INTEGER PRIMARY KEY,requests_total INTEGER NOT NULL DEFAULT 0);`, t("request_metrics_hourly")),
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id INTEGER PRIMARY KEY AUTOINCREMENT,task_id TEXT NOT NULL,started_at INTEGER NOT NULL,finished_at INTEGER,status TEXT NOT NULL,error TEXT,duration_ms INTEGER);`, t("scheduler_history")), fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s(task_id);`, t("idx_scheduler_history_task"), t("scheduler_history")), fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s(started_at);`, t("idx_scheduler_history_started"), t("scheduler_history")),

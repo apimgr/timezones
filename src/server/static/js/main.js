@@ -260,7 +260,6 @@ function showUpdateNotification(registration) {
 }
 
 if ('serviceWorker' in navigator) {
-  cacheOfflineStrings();
   const offlineVariant = document.querySelector('meta[name="offline-variant"]')?.content;
   const notifyOfflineVariant = () => {
     if (offlineVariant && navigator.serviceWorker.controller) {
@@ -270,9 +269,36 @@ if ('serviceWorker' in navigator) {
   notifyOfflineVariant();
   navigator.serviceWorker.addEventListener('controllerchange', notifyOfflineVariant);
   window.addEventListener('load', async () => {
+    const workerRequired = document.querySelector('meta[name="service-worker"][content="required"]') !== null;
+    const installed = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    if (!installed && !workerRequired) {
+      try {
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(registrations
+          .filter(registration => registration.scope.startsWith(new URL(`${mainBaseURL}/`, window.location.href).href))
+          .map(registration => registration.unregister()));
+        const names = await caches.keys();
+        await Promise.all(names.filter(name => name.startsWith('timezones-')).map(name => caches.delete(name)));
+      } catch (_) {
+        return;
+      }
+      return;
+    }
+    await cacheOfflineStrings();
     try {
-      const registration = await navigator.serviceWorker.register(`${mainBaseURL}/sw.js`, { scope: `${mainBaseURL}/` });
+      const registration = await navigator.serviceWorker.register(`${mainBaseURL}/sw.js`, { scope: `${mainBaseURL}/`, updateViaCache: 'none' });
       notifyOfflineVariant();
+      if (registration.waiting && navigator.serviceWorker.controller) {
+        updateAccepted = true;
+        registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+      }
+      const checkForUpdate = () => registration.update().catch(() => {});
+      checkForUpdate();
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') checkForUpdate();
+      });
+      window.addEventListener('online', checkForUpdate);
+      window.setInterval(checkForUpdate, 60 * 60 * 1000);
       registration.addEventListener('updatefound', () => {
         const worker = registration.installing;
         worker?.addEventListener('statechange', () => {
@@ -281,7 +307,6 @@ if ('serviceWorker' in navigator) {
           }
         });
       });
-      window.setInterval(() => registration.update().catch(() => {}), 60 * 60 * 1000);
     } catch (_) {
       return;
     }
