@@ -105,13 +105,13 @@ The following inventory covers every module version declared in `go.mod`, includ
 | go.uber.org/atomic | v1.12.0 | MIT | 2016 Uber Technologies, Inc. |
 | go.uber.org/multierr | v1.9.0 | MIT | 2017–2021 Uber Technologies, Inc. |
 | go.yaml.in/yaml/v2 | v2.4.2 | Apache-2.0 | 2011–2016 Canonical Ltd. |
-| golang.org/x/crypto | v0.58.1-0.20261009181718-2f1f834330b2 | BSD-3-Clause | 2009 The Go Authors |
+| golang.org/x/crypto | v0.60.0 | BSD-3-Clause | 2009 The Go Authors |
 | golang.org/x/exp | v0.0.0-20240325151524-a685a6edb6d8 | BSD-3-Clause | 2009 The Go Authors |
 | golang.org/x/image | v0.45.0 | BSD-3-Clause | 2009 The Go Authors |
-| golang.org/x/net | v0.62.0 | BSD-3-Clause | 2009 The Go Authors |
+| golang.org/x/net | v0.64.0 | BSD-3-Clause | 2009 The Go Authors |
 | golang.org/x/sys | v0.50.0 | BSD-3-Clause | 2009 The Go Authors |
-| golang.org/x/term | v0.47.0 | BSD-3-Clause | 2009 The Go Authors |
-| golang.org/x/text | v0.43.0 | BSD-3-Clause | 2009 The Go Authors |
+| golang.org/x/term | v0.48.0 | BSD-3-Clause | 2009 The Go Authors |
+| golang.org/x/text | v0.44.0 | BSD-3-Clause | 2009 The Go Authors |
 | google.golang.org/protobuf | v1.36.8 | BSD-3-Clause | 2018 The Go Authors |
 | gopkg.in/yaml.v3 | v3.0.1 | MIT | 2006–2011 Kirill Simonov; 2011–2016 Canonical Ltd. |
 | modernc.org/libc | v1.80.1 | MIT | 2017 The Libc Authors |
