@@ -3,7 +3,6 @@ package mode
 import (
 	"fmt"
 	"os"
-	"runtime/debug"
 	"sync"
 )
 
@@ -64,7 +63,7 @@ func DebugEnabled() bool {
 // Accepts: "dev", "development", "prod", "production"
 func ParseMode(s string) (Mode, error) {
 	switch s {
-	case "dev", "development":
+	case "dev", "devel", "development":
 		return Development, nil
 	case "debug":
 		return Debug, nil
@@ -107,21 +106,12 @@ func Initialize(cliMode string) error {
 	return Set(modeStr)
 }
 
-// GetErrorDetail returns error details based on the current mode
-// In development mode: returns full error details with stack trace
-// In production mode: returns generic error message
+// GetErrorDetail returns the generic error detail safe for HTTP responses.
 func GetErrorDetail(err error) string {
 	if err == nil {
 		return ""
 	}
 
-	if IsDevelopment() || DebugEnabled() {
-		// Return detailed error with stack trace
-		stack := debug.Stack()
-		return fmt.Sprintf("Error: %v\n\nStack trace:\n%s", err, string(stack))
-	}
-
-	// Return generic error message in production
 	return "An internal error occurred. Please try again later."
 }
 
@@ -176,15 +166,8 @@ func ShouldEnableProfiling() bool {
 	return IsDevelopment() || DebugEnabled()
 }
 
-// GetPanicRecoveryDetail returns panic recovery details based on mode
-// Development: full stack trace
-// Production: generic error message
-func GetPanicRecoveryDetail(recovered interface{}) string {
-	if IsDevelopment() || DebugEnabled() {
-		stack := debug.Stack()
-		return fmt.Sprintf("Panic: %v\n\nStack trace:\n%s", recovered, string(stack))
-	}
-
+// GetPanicRecoveryDetail returns a generic detail safe for HTTP responses.
+func GetPanicRecoveryDetail(_ interface{}) string {
 	return "Internal Server Error"
 }
 

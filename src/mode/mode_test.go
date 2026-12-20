@@ -26,6 +26,7 @@ func TestParseMode(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "dev alias", input: "dev", want: Development},
+		{name: "devel alias", input: "devel", want: Development},
 		{name: "development", input: "development", want: Development},
 		{name: "debug", input: "debug", want: Debug},
 		{name: "prod alias", input: "prod", want: Production},
@@ -151,8 +152,7 @@ func TestInitialize(t *testing.T) {
 	})
 }
 
-// TestGetErrorDetail covers nil error, development mode (stack trace
-// included), and production mode (generic message only).
+// TestGetErrorDetail ensures error responses remain generic in every mode.
 func TestGetErrorDetail(t *testing.T) {
 	resetMode(t)
 
@@ -170,11 +170,8 @@ func TestGetErrorDetail(t *testing.T) {
 
 	_ = Set("development")
 	devDetail := GetErrorDetail(sampleErr)
-	if !strings.Contains(devDetail, "boom") {
-		t.Errorf("GetErrorDetail() in development = %q, want to contain error message", devDetail)
-	}
-	if !strings.Contains(devDetail, "Stack trace:") {
-		t.Errorf("GetErrorDetail() in development = %q, want stack trace", devDetail)
+	if devDetail != prodDetail {
+		t.Errorf("GetErrorDetail() in development = %q, want generic response %q", devDetail, prodDetail)
 	}
 }
 
@@ -206,8 +203,8 @@ func TestModeDependentHelpers(t *testing.T) {
 	if devHeaders["Cache-Control"] != "no-cache, no-store, must-revalidate" {
 		t.Errorf("GetCacheHeaders() in dev = %v, want no-cache header", devHeaders)
 	}
-	if !strings.Contains(GetPanicRecoveryDetail("panic!"), "Stack trace:") {
-		t.Error("GetPanicRecoveryDetail() in dev should include stack trace")
+	if GetPanicRecoveryDetail("panic!") != "Internal Server Error" {
+		t.Error("GetPanicRecoveryDetail() in dev should return a generic response")
 	}
 
 	_ = Set("production")
@@ -240,8 +237,8 @@ func TestModeDependentHelpers(t *testing.T) {
 	if !ShouldShowDebugEndpoints() || !ShouldEnableProfiling() || GetLogLevel() != "debug" {
 		t.Error("explicit debug diagnostics were not enabled in production mode")
 	}
-	if !strings.Contains(GetErrorDetail(errors.New("boom")), "Stack trace:") || !strings.Contains(GetPanicRecoveryDetail("panic!"), "Stack trace:") {
-		t.Error("explicit debug diagnostics should include detailed errors and panic traces")
+	if GetErrorDetail(errors.New("boom")) != "An internal error occurred. Please try again later." || GetPanicRecoveryDetail("panic!") != "Internal Server Error" {
+		t.Error("explicit debug diagnostics must not expose error details in responses")
 	}
 	if !ShouldCacheTemplates() || ShouldEnableAutoReload() {
 		t.Error("the explicit debug flag must not change production mode cache behavior")
