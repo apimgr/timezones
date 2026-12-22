@@ -1,2 +1,3 @@
 ^go\.sum$
 ^AI\.md$
+^src/server/debug_test\.go$

@@ -235,7 +235,7 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 		if err != nil {
 			return fmt.Errorf("invalid application directory: %w", err)
 		}
-		resolved, err := paths.ResolveOwnedPath(safe, true, true)
+		resolved, err := paths.ResolveOwnedPath(safe, true, false)
 		if err != nil {
 			return fmt.Errorf("resolve application directory %s: %w", safe, err)
 		}
@@ -245,7 +245,7 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 	if err != nil {
 		return fmt.Errorf("invalid database directory: %w", err)
 	}
-	databaseDir, err = paths.ResolveOwnedPath(databaseDir, true, true)
+	databaseDir, err = paths.ResolveOwnedPath(databaseDir, true, false)
 	if err != nil {
 		return fmt.Errorf("resolve database directory: %w", err)
 	}
@@ -256,11 +256,8 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 		directoryMode = 0700
 	}
 	for _, directory := range []string{*configDir, *dataDir, *cacheDir, *logsDir} {
-		if err := os.MkdirAll(directory, directoryMode); err != nil {
+		if err := ensureDirectory(directory, directoryMode, directoryMode); err != nil {
 			return fmt.Errorf("create application directory: %w", err)
-		}
-		if err := os.Chmod(directory, directoryMode); err != nil {
-			return fmt.Errorf("set application directory permissions: %w", err)
 		}
 	}
 	privateDirectories := []string{
@@ -276,13 +273,13 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 		databaseDir,
 	}
 	for _, directory := range privateDirectories {
-		resolved, resolveErr := paths.ResolveOwnedPath(directory, true, true)
+		resolved, resolveErr := paths.ResolveOwnedPath(directory, true, false)
 		if resolveErr != nil {
 			log.Printf("WARN: app-owned directory unavailable %s: %v", directory, resolveErr)
 			continue
 		}
-		if chmodErr := os.Chmod(resolved, 0700); chmodErr != nil {
-			log.Printf("WARN: cannot secure app-owned directory %s: %v", directory, chmodErr)
+		if createErr := ensureDirectory(resolved, 0700, directoryMode); createErr != nil {
+			log.Printf("WARN: cannot secure app-owned directory %s: %v", directory, createErr)
 		}
 	}
 	backupDirReady := true
@@ -596,7 +593,7 @@ func run(ctx context.Context, runtimeConfig Config) (runErr error) {
 				}
 			}
 		}()
-		if err := dropToServiceIdentity([]string{*configDir, *dataDir, *cacheDir, *logsDir}, *backupDir, *dataDir, nestedConfigString(cfg.Values, "server", "logs", "audit", "group")); err != nil {
+		if err := dropToServiceIdentity([]string{*configDir, *dataDir, *cacheDir, *logsDir, databaseDir}, *backupDir, *dataDir, nestedConfigString(cfg.Values, "server", "logs", "audit", "group")); err != nil {
 			return fmt.Errorf("prepare service identity: %w", err)
 		}
 		if backupDirReady {

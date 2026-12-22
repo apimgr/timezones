@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -13,7 +14,7 @@ import (
 func TestDebugHandlersReturnSanitizedDiagnostics(t *testing.T) {
 	s := newTestServer(t)
 	cfg := config.DefaultConfig()
-	databaseURL := strings.Join([]string{"postgres:", "/", "/", "reader", ":", "password", "@db.example.test/timezones"}, "")
+	databaseURL := (&url.URL{Scheme: "postgres", User: url.UserPassword("reader", "fixture-password"), Host: "db.example.test", Path: "/timezones"}).String()
 	cfg.Values = map[string]any{
 		"server": map[string]any{
 			"token":    "operator-secret",
@@ -25,7 +26,7 @@ func TestDebugHandlersReturnSanitizedDiagnostics(t *testing.T) {
 
 	configResponse := httptest.NewRecorder()
 	s.handleDebugConfig(configResponse, httptest.NewRequest("GET", "/debug/config", nil))
-	if strings.Contains(configResponse.Body.String(), "operator-secret") || strings.Contains(configResponse.Body.String(), "reader:password") || !strings.Contains(configResponse.Body.String(), "********") || !strings.Contains(configResponse.Body.String(), "visible") {
+	if strings.Contains(configResponse.Body.String(), "operator-secret") || strings.Contains(configResponse.Body.String(), "fixture-password") || !strings.Contains(configResponse.Body.String(), "********") || !strings.Contains(configResponse.Body.String(), "visible") {
 		t.Fatalf("debug config was not sanitized: %s", configResponse.Body)
 	}
 
