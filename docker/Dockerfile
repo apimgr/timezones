@@ -36,7 +36,7 @@ ARG COMMIT_ID
 ARG LICENSE=MIT
 
 # Install required packages including Tor
-RUN apk add --no-cache \
+RUN apk upgrade --no-cache && apk add --no-cache \
     git \
     curl \
     bash \
