@@ -13,9 +13,6 @@ pipeline {
         GIT_FQDN = 'github.com'
         REGISTRY = 'ghcr.io/apimgr/timezones'
         BINDIR = 'binaries'
-        RELDIR = 'releases'
-        GO_CACHE = "${JENKINS_HOME}/cache/apimgr/timezones/go-mod"
-        GO_BUILD = "${JENKINS_HOME}/cache/apimgr/timezones/go-build"
     }
 
     stages {
@@ -41,8 +38,13 @@ pipeline {
                     env.BUILD_DATE = sh(script: "date -u -d @${env.BUILD_EPOCH} +\"%Y-%m-%dT%H:%M:%SZ\"", returnStdout: true).trim()
                     env.OFFICIAL_SITE = sh(script: '[ -f site.txt ] && cat site.txt || echo "${OFFICIAL_SITE:-}"', returnStdout: true).trim()
                     env.LDFLAGS = "-s -w -X 'main.Version=${env.VERSION}' -X 'main.CommitID=${env.COMMIT_ID}' -X 'main.BuildEpoch=${env.BUILD_EPOCH}' -X 'main.OfficialSite=${env.OFFICIAL_SITE}'"
+                    env.PROJECT_TMP_DIR = sh(script: 'printf "%s" "${TMPDIR:-$HOME/.local/tmp}/apimgr/timezones"', returnStdout: true).trim()
+                    env.GO_CACHE = "${env.PROJECT_TMP_DIR}/go/mod"
+                    env.GO_BUILD = "${env.PROJECT_TMP_DIR}/go/build"
+                    env.BUILD_BIN_DIR = "${env.PROJECT_TMP_DIR}/go/bin"
+                    env.RELDIR = "${env.PROJECT_TMP_DIR}/go/release"
                 }
-                sh 'mkdir -p "${BINDIR}" "${RELDIR}" "${GO_CACHE}" "${GO_BUILD}"'
+                sh 'mkdir -p "${BINDIR}" "${GO_CACHE}" "${GO_BUILD}" "${BUILD_BIN_DIR}" "${RELDIR}"'
             }
         }
 
@@ -63,10 +65,11 @@ pipeline {
             agent { label 'amd64' }
             steps {
                 sh '''
-                    docker run --rm -i --name "${PROJECT_NAME}-lint-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" --no-healthcheck --memory=4g --cpus=2 --cpu-shares=256 -v "${WORKSPACE}:/app" \
+                    docker run --rm -i --name "${PROJECT_NAME}-lint-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 -v "${WORKSPACE}:/app" \
+                        -v "${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR}" \
                         -v "${GO_CACHE}:/usr/local/share/go/pkg/mod" \
                         -v "${GO_BUILD}:/usr/local/share/go/cache" \
-                        -w /app casjaysdev/go:latest sh -s <<'CONTAINER'
+                        -w /app -e GOMODCACHE=/usr/local/share/go/pkg/mod -e GOCACHE=/usr/local/share/go/cache casjaysdev/go:latest sh -s <<'CONTAINER'
                     set -e
                     go vet ./...
                     staticcheck ./...
@@ -83,16 +86,18 @@ pipeline {
             agent { label 'amd64' }
             steps {
                 sh '''
-                    docker run --rm -i --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" --no-healthcheck --memory=4g --cpus=2 --cpu-shares=256 -v "${WORKSPACE}:/app" \
+                    mkdir -p "${PROJECT_TMP_DIR}/runs"
+                    COVDIR=$(mktemp -d "${PROJECT_TMP_DIR}/runs/${INTERNAL_NAME}-XXXXXX")
+                    trap 'rm -r -- "$COVDIR"' EXIT
+                    docker run --rm -i --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 -v "${WORKSPACE}:/app" \
+                        -v "${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR}" \
                         -v "${GO_CACHE}:/usr/local/share/go/pkg/mod" \
                         -v "${GO_BUILD}:/usr/local/share/go/cache" \
-                        -w /app casjaysdev/go:latest sh -s <<'CONTAINER'
+                        -w /app -e PROJECT_TMP_DIR="${PROJECT_TMP_DIR}" -e COVDIR="${COVDIR}" \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod -e GOCACHE=/usr/local/share/go/cache casjaysdev/go:latest sh -s <<'CONTAINER'
                     set -e
-                    mkdir -p "${TMPDIR:-/tmp}/apimgr"
-                    COVDIR=$(mktemp -d "${TMPDIR:-/tmp}/apimgr/timezones-XXXXXX")
-                    trap 'rm -rf "$COVDIR"' EXIT
                     mkdir -p "$COVDIR/data"
-                    go test -cover ./... -args -test.gocoverdir="$COVDIR/data"
+                    TMPDIR="$COVDIR" go test -cover ./... -args -test.gocoverdir="$COVDIR/data"
                     go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
                     PCT=$(go tool cover -func="$COVDIR/coverage.out" | awk '/^total:/ {gsub("%", "", $3); print int($3)}')
                     test "$PCT" -ge 60 || { echo "coverage ${PCT}% is below the 60% threshold"; exit 1; }
@@ -129,9 +134,10 @@ pipeline {
                     steps {
                         sh '''
                             docker run --rm --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" --no-healthcheck --memory=4g --cpus=2 --cpu-shares=256 -v "${WORKSPACE}:/app" \
+                                -v "${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR}" \
                                 -v "${GO_CACHE}:/usr/local/share/go/pkg/mod" \
                                 -v "${GO_BUILD}:/usr/local/share/go/cache" \
-                                -w /app casjaysdev/go:latest govulncheck ./...
+                                -w /app -e GOMODCACHE=/usr/local/share/go/pkg/mod -e GOCACHE=/usr/local/share/go/cache casjaysdev/go:latest govulncheck ./...
                         '''
                     }
                 }
@@ -318,35 +324,47 @@ pipeline {
 
 def buildGo(String goos, String goarch, String extension) {
     sh """
-        mkdir -p "\${BINDIR}" "\${GO_CACHE}" "\${GO_BUILD}"
-        docker run --rm --name "\${PROJECT_NAME}-\$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" --no-healthcheck --memory=4g --cpus=2 --cpu-shares=256 \\
+        mkdir -p "\${BUILD_BIN_DIR}" "\${GO_CACHE}" "\${GO_BUILD}"
+        docker run --rm --name "\${PROJECT_NAME}-\$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \\
             -v \"\${WORKSPACE}:/app\" \\
+            -v \"\${PROJECT_TMP_DIR}:\${PROJECT_TMP_DIR}\" \\
             -v \"\${GO_CACHE}:/usr/local/share/go/pkg/mod\" \\
             -v \"\${GO_BUILD}:/usr/local/share/go/cache\" \\
-            -w /app -e CGO_ENABLED=0 -e GOOS=${goos} -e GOARCH=${goarch} \\
-            casjaysdev/go:latest go build -buildvcs=false -trimpath -ldflags \"\${LDFLAGS}\" \\
-                -o \${BINDIR}/timezones-${goos}-${goarch}${extension} ./src
-        docker run --rm --name "\${PROJECT_NAME}-\$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" --no-healthcheck --memory=4g --cpus=2 --cpu-shares=256 \\
-            -v \"\${WORKSPACE}:/app\" -v \"\${GO_CACHE}:/usr/local/share/go/pkg/mod\" \\
-            -v \"\${GO_BUILD}:/usr/local/share/go/cache\" -w /app \\
+            -w /app -e PROJECT_TMP_DIR=\"\${PROJECT_TMP_DIR}\" -e GOMODCACHE=/usr/local/share/go/pkg/mod -e GOCACHE=/usr/local/share/go/cache \\
             -e CGO_ENABLED=0 -e GOOS=${goos} -e GOARCH=${goarch} \\
             casjaysdev/go:latest go build -buildvcs=false -trimpath -ldflags \"\${LDFLAGS}\" \\
-                -o \${BINDIR}/timezones-cli-${goos}-${goarch}${extension} ./src/client
+                -o \"\${BUILD_BIN_DIR}/timezones-${goos}-${goarch}${extension}\" ./src
+        docker run --rm --name "\${PROJECT_NAME}-\$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 \\
+            -v \"\${WORKSPACE}:/app\" -v \"\${PROJECT_TMP_DIR}:\${PROJECT_TMP_DIR}\" -v \"\${GO_CACHE}:/usr/local/share/go/pkg/mod\" \\
+            -v \"\${GO_BUILD}:/usr/local/share/go/cache\" -w /app \\
+            -e PROJECT_TMP_DIR=\"\${PROJECT_TMP_DIR}\" -e GOMODCACHE=/usr/local/share/go/pkg/mod -e GOCACHE=/usr/local/share/go/cache \\
+            -e CGO_ENABLED=0 -e GOOS=${goos} -e GOARCH=${goarch} \\
+            casjaysdev/go:latest go build -buildvcs=false -trimpath -ldflags \"\${LDFLAGS}\" \\
+                -o \"\${BUILD_BIN_DIR}/timezones-cli-${goos}-${goarch}${extension}\" ./src/client
     """
     if (goos in ['linux', 'darwin', 'windows']) {
         sh """
-            docker run --rm --no-healthcheck --name "\${PROJECT_NAME}-gui-\$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" --memory=4g --cpus=2 --cpu-shares=256 \\
+            docker run --rm --no-healthcheck --name "\${PROJECT_NAME}-gui-\$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" --memory=8g --cpus=2 --cpu-shares=256 \\
                 -v "\${WORKSPACE}:/app" -v "\${GO_CACHE}:/usr/local/share/go/pkg/mod" \\
+                -v "\${PROJECT_TMP_DIR}:\${PROJECT_TMP_DIR}" \\
                 -v "\${GO_BUILD}:/usr/local/share/go/cache" -w /app \\
+                -e PROJECT_TMP_DIR="\${PROJECT_TMP_DIR}" -e GOMODCACHE=/usr/local/share/go/pkg/mod -e GOCACHE=/usr/local/share/go/cache \\
                 -e CGO_ENABLED=0 -e GOOS=${goos} -e GOARCH=${goarch} \\
                 casjaysdev/go:latest go build -buildvcs=false -trimpath -tags gui -ldflags "\${LDFLAGS}" \\
-                    -o \${BINDIR}/timezones-cli-gui-${goos}-${goarch}${extension} ./src/client
+                    -o "\${BUILD_BIN_DIR}/timezones-cli-gui-${goos}-${goarch}${extension}" ./src/client
         """
     }
 }
 
 def buildAndStash(String goos, String goarch, String extension) {
     buildGo(goos, goarch, extension)
+    sh """
+        cp "\${BUILD_BIN_DIR}/timezones-${goos}-${goarch}${extension}" "\${BINDIR}/"
+        cp "\${BUILD_BIN_DIR}/timezones-cli-${goos}-${goarch}${extension}" "\${BINDIR}/"
+    """
+    if (goos in ['linux', 'darwin', 'windows']) {
+        sh "cp \"\${BUILD_BIN_DIR}/timezones-cli-gui-${goos}-${goarch}${extension}\" \"\${BINDIR}/\""
+    }
     def artifacts = [
         "${BINDIR}/timezones-${goos}-${goarch}${extension}",
         "${BINDIR}/timezones-cli-${goos}-${goarch}${extension}"
@@ -372,11 +390,12 @@ def publishReleaseArtifacts() {
         tar --exclude='.git' --exclude='.github' --exclude='.gitea' --exclude='.forgejo' \\
             --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' \\
             -czf "${RELDIR}/timezones-${VERSION}-source.tar.gz" .
-        docker run --rm --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" --no-healthcheck --memory=4g --cpus=2 --cpu-shares=256 -v "${WORKSPACE}:/app" -w /app casjaysdev/go:latest \\
+        docker run --rm --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" --no-healthcheck --memory=8g --cpus=2 --cpu-shares=256 -v "${WORKSPACE}:/app" -v "${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR}" -v "${GO_CACHE}:/usr/local/share/go/pkg/mod" -v "${GO_BUILD}:/usr/local/share/go/cache" -w /app -e PROJECT_TMP_DIR="${PROJECT_TMP_DIR}" -e GOMODCACHE=/usr/local/share/go/pkg/mod -e GOCACHE=/usr/local/share/go/cache casjaysdev/go:latest \\
             cyclonedx-gomod mod -json -output "${RELDIR}/timezones-${VERSION}-sbom.cdx.json"
         cd "${RELDIR}"
         sha256sum * > sha256.txt
         sha512sum * > sha512.txt
+        cp "${RELDIR}"/* "${WORKSPACE}/${BINDIR}/"
     '''
-    archiveArtifacts artifacts: 'releases/*', fingerprint: true
+    archiveArtifacts artifacts: 'binaries/*', fingerprint: true
 }

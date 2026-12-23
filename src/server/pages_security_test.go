@@ -15,6 +15,7 @@ import (
 )
 
 func TestPublicFeedsAreValidRequestAwareXML(t *testing.T) {
+	t.Setenv("DOMAIN", "timezones.example.test")
 	s := newTestServer(t)
 	s.port = "443"
 	for _, test := range []struct {
@@ -125,6 +126,7 @@ func TestSecurityPolicyAndThanksAPIMirrorPublicPages(t *testing.T) {
 }
 
 func TestSitemapHonorsConfiguredRobotsPolicy(t *testing.T) {
+	t.Setenv("DOMAIN", "timezones.example.test")
 	s := newTestServer(t)
 	s.port = "80"
 	s.config.WebRobots.Allow = []string{"/server", "/timezones"}
@@ -163,6 +165,7 @@ func TestSecurityAPIWithoutDatabaseReturnsSafeUnavailableResponse(t *testing.T) 
 }
 
 func TestSecurityTxtOmitsUnverifiableReportLink(t *testing.T) {
+	t.Setenv("DOMAIN", "timezones.example.test")
 	s := newTestServer(t)
 	s.SetDatabase(nil)
 	s.port = "443"

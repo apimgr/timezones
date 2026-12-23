@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -eo pipefail
+set -euo pipefail
 
 # Check if incus is available
 if ! command -v incus &>/dev/null; then
@@ -30,23 +30,25 @@ INTERNAL_NAME=${INTERNAL_NAME:-$(project_variable internal_name)}
 INTERNAL_ORG=${INTERNAL_ORG:-$(project_variable internal_org)}
 SERVER_BINARY=${SERVER_BINARY:-$(project_variable binary)}
 CLIENT_BINARY=${CLIENT_BINARY:-$(project_variable client_binary)}
-if [[ -z "$PROJECT_NAME" || -z "$PROJECT_ORG" || -z "$INTERNAL_NAME" || -z "$INTERNAL_ORG" || -z "$SERVER_BINARY" ]]; then
-  echo 'ERROR: project_name, project_org, internal_name, internal_org, and binary must be defined in IDEA.md' >&2
+if [[ -z "$PROJECT_NAME" || -z "$PROJECT_ORG" || -z "$INTERNAL_NAME" || -z "$INTERNAL_ORG" || -z "$SERVER_BINARY" || -z "$CLIENT_BINARY" ]]; then
+  echo 'ERROR: project_name, project_org, internal_name, internal_org, binary, and client_binary must be defined in IDEA.md' >&2
   exit 78
 fi
 CONTAINERS=()
-TEMP_ROOT="${TMPDIR:-/tmp}/${PROJECT_ORG}"
-mkdir -p "$TEMP_ROOT"
-TEMP_DIR=$(mktemp -d "$TEMP_ROOT/${INTERNAL_NAME}-XXXXXX")
+TMP_ROOT=${TMPDIR:-$HOME/.local/tmp}
+PROJECT_TMP_DIR=${PROJECT_TMP_DIR:-$TMP_ROOT/$PROJECT_ORG/$INTERNAL_NAME}
+RUN_ID="${PROJECT_NAME}-test-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+RUN_DIR="$PROJECT_TMP_DIR/runs/$RUN_ID"
+CONTAINER_PREFIX="${PROJECT_NAME}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 
 # Incus images, one per init system: systemd uses the latest Debian stable, OpenRC uses the
 # latest stable Alpine release (update both when new stable releases ship)
 INCUS_IMAGE_SYSTEMD="images:debian/trixie"
-INCUS_IMAGE_OPENRC="images:alpine/3.24"
+INCUS_IMAGE_OPENRC="images:alpine/${ALPINE_STABLE:-3.25}"
 
 # Resource caps for every instance (the counterparts of DOCKER_CPUS and DOCKER_MEM); override from the environment
 INCUS_CPUS="${INCUS_CPUS:-2}"
-INCUS_MEM="${INCUS_MEM:-4GiB}"
+INCUS_MEM="${INCUS_MEM:-6GiB}"
 
 # CPU priority for a container (0 lowest, 10 highest, the Incus default); only matters while CPU is contended
 INCUS_CPU_PRIORITY="${INCUS_CPU_PRIORITY:-2}"
@@ -59,36 +61,38 @@ INCUS_RUN_TIMEOUT="${INCUS_RUN_TIMEOUT:-3600}"
 cleanup() {
   local c
   for c in "${CONTAINERS[@]}"; do incus delete "$c" --force 2>/dev/null || true; done
-  if [[ -n "${TEMP_DIR:-}" && -d "$TEMP_DIR" ]]; then rm -rf -- "$TEMP_DIR"; fi
+  if [[ -n "${RUN_DIR:-}" && -d "$RUN_DIR" ]]; then rm -r -- "$RUN_DIR"; fi
 }
 trap cleanup EXIT INT TERM
 
 # Keep generated binaries and Go caches out of the repository.
-BIN_DIR="${BINDIR:-$TEMP_DIR/binaries}"
-RELEASE_DIR="$TEMP_DIR/releases"
-GO_CACHE=${GO_CACHE:-$TEMP_DIR/go/pkg/mod}
-GO_BUILD=${GO_BUILD:-$TEMP_DIR/go/build}
-mkdir -p "$BIN_DIR" "$RELEASE_DIR" "$GO_CACHE" "$GO_BUILD"
-
-if [ ! -f Makefile ]; then
-  echo 'ERROR: Makefile is required to build the binaries for Incus testing' >&2
-  exit 78
-fi
-if [[ -x "$BIN_DIR/$SERVER_BINARY" && -x "$BIN_DIR/$CLIENT_BINARY" ]]; then
-  echo "Using supplied server and CLI binaries from $BIN_DIR..."
-else
-  echo 'Building server and CLI with make build...'
-  timeout -k 30 "${DOCKER_TIMEOUT:-3600}" make build BINDIR="$BIN_DIR" RELDIR="$RELEASE_DIR" GO_CACHE="$GO_CACHE" GO_BUILD="$GO_BUILD"
-fi
+BIN_DIR="$RUN_DIR/bin"
+GO_CACHE=${GO_CACHE:-$PROJECT_TMP_DIR/go/mod}
+GO_BUILD=${GO_BUILD:-$PROJECT_TMP_DIR/go/build}
+mkdir -p "$RUN_DIR" "$BIN_DIR" "$GO_CACHE" "$GO_BUILD"
+echo 'Building server and CLI with the project Docker toolchain...'
+timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
+  --name "${PROJECT_NAME}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')" \
+  --memory=4g --cpus=2 --cpu-shares=256 \
+  -v "$PROJECT_ROOT:/app:ro" -v "$PROJECT_TMP_DIR:/project-tmp" \
+  -v "$GO_CACHE:/usr/local/share/go/pkg/mod" -v "$GO_BUILD:/usr/local/share/go/cache" \
+  -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
+  -e GOMODCACHE=/usr/local/share/go/pkg/mod -e GOCACHE=/usr/local/share/go/cache \
+  -e BIN_OUT="/project-tmp/runs/$RUN_ID/bin/$SERVER_BINARY" \
+  -e CLI_OUT="/project-tmp/runs/$RUN_ID/bin/$CLIENT_BINARY" \
+  casjaysdev/go:latest sh -ec "go mod download && go build -buildvcs=false -gcflags 'all=-N -l' -o \"\$BIN_OUT\" ./src && go build -buildvcs=false -gcflags 'all=-N -l' -o \"\$CLI_OUT\" ./src/client"
 
 REMOTE_LIB=$(
   cat <<'REMOTE_LIB_EOF'
 INTERNAL_NAME="${INTERNAL_NAME:-$PROJECT_NAME}"
 INTERNAL_ORG="${INTERNAL_ORG:-$PROJECT_ORG}"
-TEMP_ROOT="${TMPDIR:-/tmp}/${INTERNAL_ORG}"
-mkdir -p "$TEMP_ROOT"
-TEST_TEMP_DIR=$(mktemp -d "$TEMP_ROOT/${INTERNAL_NAME}-XXXXXX")
-trap 'rm -rf -- "$TEST_TEMP_DIR"' EXIT INT TERM
+TEST_TEMP_DIR="/tmp/${INTERNAL_ORG}/${INTERNAL_NAME}/runs/${RUN_ID}"
+__cleanup_remote() {
+  if [[ -n "${TEST_TEMP_DIR:-}" && -d "$TEST_TEMP_DIR" ]]; then rm -r -- "$TEST_TEMP_DIR"; fi
+}
+trap __cleanup_remote EXIT INT TERM
+umask 077
+mkdir -p "$TEST_TEMP_DIR"
 FAILURES=0
 fail() { echo "✗ FAILED: $*" >&2; FAILURES=$((FAILURES + 1)); }
 pass() { echo "✓ $*"; }
@@ -342,8 +346,8 @@ cp /usr/local/bin/${SERVER_BINARY} "$TEST_TEMP_DIR/renamed-server"
 chmod +x "$TEST_TEMP_DIR/renamed-server"
 if "$TEST_TEMP_DIR/renamed-server" --help 2>&1 | grep 'renamed-server' >/dev/null; then pass "Server binary rename works (--help shows actual name)"; else fail "Server --help does not show renamed binary name"; fi
 
-echo "=== Client Tests (if exists) ==="
-if [ -f /usr/local/bin/${CLIENT_BINARY} ]; then
+echo "=== Companion Client Tests ==="
+if [ -x "/usr/local/bin/${CLIENT_BINARY}" ]; then
     ${CLIENT_BINARY} --version || fail "CLI --version"
     ${CLIENT_BINARY} --help || fail "CLI --help"
 
@@ -378,7 +382,7 @@ if [ -f /usr/local/bin/${CLIENT_BINARY} ]; then
         fail "CLI reports a clear invalid-credential error"
     fi
 else
-    echo 'client not installed - skipping'
+    fail "companion client is installed at /usr/local/bin/${CLIENT_BINARY}"
 fi
 
 echo "=== Agent Tests (if exists) ==="
@@ -531,6 +535,7 @@ remote() {
   local container="$1" init="$2"
   shift 2
   printf '%s\n' "$@" | timeout "$INCUS_RUN_TIMEOUT" incus exec "$container" -- env INIT_MODE="$init" PROJECT_NAME="$PROJECT_NAME" PROJECT_ORG="$PROJECT_ORG" SERVER_BINARY="$SERVER_BINARY" CLIENT_BINARY="$CLIENT_BINARY" \
+    RUN_ID="$RUN_ID" \
     INTERNAL_NAME="$INTERNAL_NAME" INTERNAL_ORG="$INTERNAL_ORG" REQUIRE_OVERLAY="${REQUIRE_OVERLAY:-0}" \
     TOR_WAIT="${TOR_WAIT:-300}" I2P_WAIT="${I2P_WAIT:-600}" bash -s
 }
@@ -564,7 +569,7 @@ wait_boot() {
 run_mode() {
   local init="$1" image container
   if [ "$init" = "systemd" ]; then image="$INCUS_IMAGE_SYSTEMD"; else image="$INCUS_IMAGE_OPENRC"; fi
-  container="${PROJECT_NAME}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+  container="${CONTAINER_PREFIX}-${init}"
   CONTAINERS+=("$container")
 
   echo "=== [$init] Launching Incus container ($image) ==="
@@ -584,10 +589,8 @@ run_mode() {
   echo "=== [$init] Copying binaries to container ==="
   incus file push "${BIN_DIR}/${SERVER_BINARY}" "$container/usr/local/bin/"
   iexec "$INCUS_OP_TIMEOUT" "$container" chmod +x "/usr/local/bin/${SERVER_BINARY}"
-  if [ -n "$CLIENT_BINARY" ] && [ -f "${BIN_DIR}/${CLIENT_BINARY}" ]; then
-    incus file push "${BIN_DIR}/${CLIENT_BINARY}" "$container/usr/local/bin/"
-    iexec "$INCUS_OP_TIMEOUT" "$container" chmod +x "/usr/local/bin/${CLIENT_BINARY}"
-  fi
+  incus file push "${BIN_DIR}/${CLIENT_BINARY}" "$container/usr/local/bin/"
+  iexec "$INCUS_OP_TIMEOUT" "$container" chmod +x "/usr/local/bin/${CLIENT_BINARY}"
 
   echo "=== [$init] Running tests in Incus ==="
   remote "$container" "$init" "$REMOTE_LIB" "$REMOTE_MAIN"

@@ -15,6 +15,7 @@ import (
 )
 
 func TestGeneralContactAPIReviewAndHoneypotConfirmation(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	ctx := context.Background()
 	root := clientUpdateTempDir(t)
 	store, err := database.Open(ctx, database.Options{Driver: "sqlite", Path: filepath.Join(root, "general-contact.db")})

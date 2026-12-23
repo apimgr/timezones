@@ -1,8 +1,10 @@
 # =============================================================================
 # Build Stage - Compile Go binary
 # =============================================================================
+# hadolint ignore=DL3007
 FROM casjaysdev/go:latest AS builder
 
+# hadolint ignore=DL3018
 RUN apk add --no-cache git bash
 
 ARG TARGETARCH
@@ -26,6 +28,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -buildvcs=false -trim
 # =============================================================================
 # Runtime Stage - Minimal Alpine image
 # =============================================================================
+# hadolint ignore=DL3007
 FROM alpine:latest
 
 # ARGs for build-time values (set by docker build --build-arg)
@@ -36,6 +39,7 @@ ARG COMMIT_ID
 ARG LICENSE=MIT
 
 # Install required packages including Tor
+# hadolint ignore=DL3018
 RUN apk upgrade --no-cache && apk add --no-cache \
     git \
     curl \

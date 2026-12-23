@@ -983,8 +983,13 @@
     "banner_admin_token_label": "Admin token (shown once)"
   },
   "homepage": {
-    "title": "{project_name}",
+    "title": "Find a timezone",
     "description": "Welcome to the Timezones reference.",
+    "actions": {
+      "browse-timezones": {
+        "label": "Browse timezone records"
+      }
+    },
     "sections": {}
   },
   "update": {

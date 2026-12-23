@@ -92,7 +92,7 @@ func TestTier2NoJavaScriptNativeTimezoneFlows(t *testing.T) {
 	if err := chromedp.Run(ctx, chromedp.Navigate(baseURL()+"/"), chromedp.OuterHTML("html", &page)); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Timezones API", `name="q"`, `method="get"`, "Find a timezone", "Browse timezone records"} {
+	for _, want := range []string{"Find a timezone", `name="q"`, `method="get"`, "Browse timezone records"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("SSR home missing %q", want)
 		}
@@ -106,7 +106,7 @@ func TestTier2NoJavaScriptNativeTimezoneFlows(t *testing.T) {
 			}
 		}
 	})
-	if err := chromedp.Run(ctx, chromedp.Click(`#timezone-query`), chromedp.SendKeys(`#timezone-query`, "America/New_York\n")); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Click(`#homepage-search-q`), chromedp.SendKeys(`#homepage-search-q`, "America/New_York\n")); err != nil {
 		t.Fatalf("native search form submit: %v", err)
 	}
 	select {
@@ -138,10 +138,10 @@ func TestTier2NoJavaScriptNativeTimezoneFlows(t *testing.T) {
 	if !strings.Contains(page, `name="csrf_token"`) {
 		t.Fatal("no-JS preference form is missing its CSRF token")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`.btn-accept`), chromedp.WaitNotPresent(`#cookie-consent`)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Click(`#cookie-consent form:last-of-type button[type=submit]`), chromedp.WaitNotPresent(`#cookie-consent`)); err != nil {
 		t.Fatalf("native cookie consent form: %v", err)
 	}
-	invalidSearch := baseURL() + "/?q=" + url.QueryEscape(strings.Repeat("x", 129))
+	invalidSearch := baseURL() + "/timezones/search?q=" + url.QueryEscape(strings.Repeat("x", 129))
 	if err := chromedp.Run(ctx, chromedp.Navigate(invalidSearch), chromedp.OuterHTML("html", &page)); err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestTier2NoJavaScriptNativeTimezoneFlows(t *testing.T) {
 	}
 	for _, tc := range []struct{ path, want string }{
 		{"/timezones/offset/-5", "Eastern Standard Time"}, {"/timezones/abbr/EST", "Eastern Standard Time"},
-		{"/timezones/value/Eastern%20Standard%20Time", "America/New_York"}, {"/timezones/random", "timezone-result"},
+		{"/timezones/value/Eastern%20Standard%20Time", "America/New_York"}, {"/timezones/random", `class="result-item"`},
 		{"/timezones/current/America/New_York", "America/New_York"}, {"/stats", "Timezone records"}, {"/count", "Timezone records"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
@@ -170,7 +170,7 @@ func TestTier3ThemeLanguageRTLAndMobile(t *testing.T) {
 	if err := chromedp.Run(ctx, chromedp.Navigate(baseURL()+"/")); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`.btn-accept`), chromedp.WaitNotPresent(`#cookie-consent`)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Click(`#cookie-consent form:last-of-type button[type=submit]`), chromedp.WaitNotPresent(`#cookie-consent`)); err != nil {
 		t.Fatalf("JavaScript cookie consent form: %v", err)
 	}
 	if err := chromedp.Run(ctx, chromedp.Navigate(baseURL()+"/")); err != nil {
@@ -218,7 +218,7 @@ func TestTier3ThemeLanguageRTLAndMobile(t *testing.T) {
 		t.Fatal("375x812 viewport has horizontal overflow")
 	}
 	var errorHTML string
-	if err := chromedp.Run(ctx, chromedp.Navigate(baseURL()+"/?q="+url.QueryEscape(strings.Repeat("x", 129))), chromedp.OuterHTML("html", &errorHTML)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Navigate(baseURL()+"/timezones/search?q="+url.QueryEscape(strings.Repeat("x", 129))), chromedp.OuterHTML("html", &errorHTML)); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(errorHTML, "Invalid search") {
@@ -236,7 +236,7 @@ func TestTier3BrowserTimezoneJourneys(t *testing.T) {
 		{"abbreviation lookup", "/timezones/abbr/EST", "Eastern Standard Time"},
 		{"IANA identifier lookup", "/timezones/utc/America/New_York", "America/New_York"},
 		{"display-name lookup", "/timezones/value/Eastern%20Standard%20Time", "America/New_York"},
-		{"random timezone", "/timezones/random", "timezone-result"},
+		{"random timezone", "/timezones/random", `class="result-item"`},
 		{"current time", "/timezones/current/America/New_York", "America/New_York"},
 		{"statistics", "/stats", "Timezone records"},
 		{"count", "/count", "Timezone records"},
@@ -313,7 +313,7 @@ func TestTier3InternalCrawlAssetsAndConsole(t *testing.T) {
 			t.Errorf("page %s: %v", path, err)
 		}
 	}
-	for _, asset := range []string{"/static/css/common.css", "/static/css/components.css", "/static/css/public.css", "/static/css/swagger.css", "/static/vendor/swagger-ui/swagger-ui.css", "/static/vendor/swagger-ui/swagger-ui-bundle.js", "/static/vendor/swagger-ui/swagger-ui-standalone-preset.js", "/static/js/main.js", "/static/js/i18n.js", "/static/js/graphql.js", "/static/js/swagger.js", "/static/favicon.svg", "/manifest.json"} {
+	for _, asset := range []string{"/static/css/common.css", "/static/css/components.css", "/static/css/public.css", "/static/css/swagger-theme.css", "/static/vendor/swagger-ui/swagger-ui.css", "/static/vendor/swagger-ui/swagger-ui-bundle.js", "/static/vendor/swagger-ui/swagger-ui-standalone-preset.js", "/static/js/main.js", "/static/js/i18n.js", "/static/js/graphql.js", "/static/js/swagger.js", "/static/favicon.svg", "/manifest.json"} {
 		resp, err := http.Get(baseURL() + asset)
 		if err != nil {
 			t.Errorf("asset %s: %v", asset, err)

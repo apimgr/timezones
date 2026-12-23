@@ -41,6 +41,7 @@ func TestRequiredPublicDocumentsSupportGETAndHEAD(t *testing.T) {
 }
 
 func TestRobotsTxtUsesTheServerConfiguration(t *testing.T) {
+	t.Setenv("DOMAIN", "timezones.example.test")
 	s := newTestServer(t)
 	s.port = "443"
 	s.config.WebRobots.Allow = []string{"/timezones"}

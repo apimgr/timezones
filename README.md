@@ -1,6 +1,6 @@
 # Timezones API
 
-[![CI](https://github.com/apimgr/timezones/actions/workflows/ci.yml/badge.svg)](https://github.com/apimgr/timezones/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/apimgr/timezones)](https://github.com/apimgr/timezones/releases) [![License](https://img.shields.io/github/license/apimgr/timezones)](LICENSE.md) [![Documentation](https://readthedocs.org/projects/apimgr-timezones/badge/?version=latest)](https://apimgr-timezones.readthedocs.io/)
+[![CI](https://github.com/apimgr/timezones/actions/workflows/ci.yml/badge.svg)](https://github.com/apimgr/timezones/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/apimgr/timezones)](https://github.com/apimgr/timezones/releases) [![License](https://img.shields.io/github/license/apimgr/timezones)](LICENSE.md)
 
 ## About
 
@@ -167,7 +167,6 @@ See the [API reference](docs/api.md) for routes, aliases, formats, and examples.
 
 ## Other
 
-- [Full documentation](https://apimgr-timezones.readthedocs.io/)
 - [Source repository](https://github.com/apimgr/timezones)
 - `/mcp`, `/api/mcp`, and `/api/v1/server/mcp` expose the authenticated MCP endpoint.
 - `/.well-known/security.txt`, `/server/security`, and `/server/contact` describe and accept security reports.

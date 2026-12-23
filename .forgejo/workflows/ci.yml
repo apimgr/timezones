@@ -20,6 +20,13 @@ on:
 permissions:
   contents: read
 
+env:
+  PROJECT_ORG: apimgr
+  INTERNAL_NAME: timezones
+  PROJECT_TMP_DIR: /root/.local/tmp/apimgr/timezones
+  GOMODCACHE: /root/.local/tmp/apimgr/timezones/go/mod
+  GOCACHE: /root/.local/tmp/apimgr/timezones/go/build
+
 concurrency:
   group: CI-${{ forgejo.ref }}
   cancel-in-progress: true
@@ -33,6 +40,7 @@ jobs:
       options: "--user 0:0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: mkdir -p "$GOMODCACHE" "$GOCACHE"
       - run: go vet ./...
       - run: staticcheck ./...
       - run: if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh; fi
@@ -91,12 +99,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Run tests with coverage
         run: |
-          mkdir -p "/tmp/${{ forgejo.repository_owner }}"
-          COVDIR=$(mktemp -d "/tmp/${{ forgejo.repository_owner }}/$(basename "${{ forgejo.repository }}")-XXXXXX")
-          echo "COVDIR=$COVDIR" >> "$FORGEJO_ENV"
-          go test -cover -coverprofile="$COVDIR/coverage.out" ./...
-      - name: Enforce coverage threshold
-        run: |
+          mkdir -p "$PROJECT_TMP_DIR/runs" "$GOMODCACHE" "$GOCACHE"
+          COVDIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")
+          trap 'rm -r -- "$COVDIR"' EXIT
+          mkdir -p "$COVDIR/data"
+          TMPDIR="$COVDIR" go test -cover ./... -args -test.gocoverdir="$COVDIR/data"
+          go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
           THRESHOLD=60
           PCT=$(go tool cover -func="$COVDIR/coverage.out" | awk '/^total:/ {gsub("%","",$3); print int($3)}')
           if [ "$PCT" -lt "$THRESHOLD" ]; then
@@ -115,7 +123,9 @@ jobs:
       CGO_ENABLED: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: go build -buildvcs=false ./...
+      - run: |
+          mkdir -p "$GOMODCACHE" "$GOCACHE"
+          go build -buildvcs=false ./...
 
   vuln-scan:
     runs-on: ubuntu-26.04
@@ -126,7 +136,9 @@ jobs:
       GOFLAGS: -buildvcs=false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: govulncheck ./...
+      - run: |
+          mkdir -p "$GOMODCACHE" "$GOCACHE"
+          govulncheck ./...
 
   image-scan:
     runs-on: ubuntu-26.04

@@ -46,7 +46,7 @@ func TestTier3LayoutAndAccessibilityMatrix(t *testing.T) {
 		"/server/docs/graphql", "/server/healthz", "/timezones", "/timezones/search?q=EST",
 		"/timezones/random", "/timezones/offset/-5", "/timezones/abbr/EST",
 		"/timezones/utc/America/New_York", "/timezones/value/Eastern%20Standard%20Time",
-		"/timezones/current/America/New_York", "/stats", "/count", "/this-page-does-not-exist", "/debug/error500",
+		"/timezones/current/America/New_York", "/stats", "/count", "/this-page-does-not-exist", "/debug/error500", "/debug/components",
 	}
 	viewports := []layoutViewport{
 		{320, 640}, {375, 812}, {390, 844}, {639, 900}, {640, 900}, {767, 900}, {768, 1024},
@@ -104,11 +104,11 @@ func TestTier3LayoutAndAccessibilityMatrix(t *testing.T) {
 					actions := []chromedp.Action{
 						emulation.SetDeviceMetricsOverride(int64(viewport.width), int64(viewport.height), 1, false),
 					}
-					if path == "/debug/error500" {
+					if strings.HasPrefix(path, "/debug/") {
 						actions = append(actions, network.Enable(), network.SetExtraHTTPHeaders(network.Headers{"Authorization": "Bearer " + secrets.Server.Token, "Accept": "text/html"}))
 					}
 					actions = append(actions, chromedp.Navigate(baseURL()+path), chromedp.WaitReady("body", chromedp.ByQuery))
-					if path == "/debug/error500" {
+					if strings.HasPrefix(path, "/debug/") {
 						actions = append(actions, network.SetExtraHTTPHeaders(network.Headers{}))
 					}
 					actions = append(actions, chromedp.Evaluate(`document.documentElement.classList.remove('theme-auto','theme-dark','theme-light');document.documentElement.classList.add('theme-`+theme+`');true`, new(bool)))

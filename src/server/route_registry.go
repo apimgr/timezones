@@ -304,6 +304,7 @@ func (s *Server) mountDebugRoutes(registry *routeRegistry) {
 		debug("/debug/pprof/"+name, "Expose "+name+" profile", func(w http.ResponseWriter, r *http.Request) { profileHandler.ServeHTTP(w, r) })
 	}
 	debug("/debug/error500", "Generate a controlled server error", s.handleDebugError500)
+	debug("/debug/components", "Render shared components across themes and directions", s.handleDebugComponents)
 }
 
 func (s *Server) requireOperator(next http.HandlerFunc) http.HandlerFunc {

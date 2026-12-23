@@ -91,6 +91,10 @@ func TestDebugRoutesDeclareDebugOnlyMetadata(t *testing.T) {
 	if !ok || !route.DebugOnly || !route.Internal || route.Auth != "operator" {
 		t.Fatalf("debug route metadata = %+v, found=%t", route, ok)
 	}
+	gallery, ok := registry.Find(http.MethodGet, "/debug/components")
+	if !ok || !gallery.DebugOnly || !gallery.Internal || gallery.Auth != "operator" {
+		t.Fatalf("component gallery route metadata = %+v, found=%t", gallery, ok)
+	}
 }
 
 func TestRouteQueryMetadata(t *testing.T) {

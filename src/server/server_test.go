@@ -152,7 +152,7 @@ func TestHandleHome(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d, body=%s", rec.Code, http.StatusOK, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "<h1 class=\"page-title\">Timezones</h1>") || !strings.Contains(rec.Body.String(), `class="page-header text-center"`) {
+	if !strings.Contains(rec.Body.String(), "<h1 class=\"page-title\">Find a timezone</h1>") || !strings.Contains(rec.Body.String(), `class="page-header page-header--hero text-center stack"`) || !strings.Contains(rec.Body.String(), `name="q"`) || !strings.Contains(rec.Body.String(), `action="/timezones/search"`) {
 		t.Error("home page missing expected title")
 	}
 }
@@ -168,17 +168,48 @@ func TestHomepageAPIUsesLocalizedDataContract(t *testing.T) {
 	var response struct {
 		OK   bool `json:"ok"`
 		Data struct {
-			Title       string `json:"title"`
-			Description string `json:"description"`
-			Actions     []any  `json:"actions"`
-			Sections    []any  `json:"sections"`
+			Title         string          `json:"title"`
+			Description   string          `json:"description"`
+			Badge         json.RawMessage `json:"badge"`
+			LeadComponent string          `json:"lead_component"`
+			Actions       []any           `json:"actions"`
+			Stats         []any           `json:"stats"`
+			Sections      []any           `json:"sections"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
-	if !response.OK || response.Data.Title != "Timezones" || response.Data.Description == "" || response.Data.Actions == nil || response.Data.Sections == nil {
+	if !response.OK || response.Data.Title != "Find a timezone" || response.Data.Description == "" || string(response.Data.Badge) != "null" || response.Data.LeadComponent != "timezone-search" || len(response.Data.Actions) != 1 || response.Data.Stats == nil || response.Data.Sections == nil {
 		t.Fatalf("homepage contract = %+v", response)
+	}
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(envelope["data"], &fields); err != nil {
+		t.Fatal(err)
+	}
+	if len(fields) != 7 {
+		t.Fatalf("homepage fields = %v, want exactly seven fields", fields)
+	}
+	spanishRequest := httptest.NewRequest(http.MethodGet, "/api/v1/homepage?lang=es", nil)
+	spanishResponse := httptest.NewRecorder()
+	serveTestRequest(s, spanishResponse, spanishRequest)
+	var localized struct {
+		Data struct {
+			Title   string `json:"title"`
+			Actions []struct {
+				Label string `json:"label"`
+			} `json:"actions"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(spanishResponse.Body.Bytes(), &localized); err != nil {
+		t.Fatal(err)
+	}
+	if localized.Data.Title != "Buscar una zona horaria" || len(localized.Data.Actions) != 1 || localized.Data.Actions[0].Label != "Examinar zonas horarias" {
+		t.Fatalf("Spanish homepage contract = %+v", localized.Data)
 	}
 }
 
@@ -547,7 +578,7 @@ func TestGraphQLRoutes(t *testing.T) {
 }
 
 func TestSitemapAndFeeds(t *testing.T) {
-	t.Setenv("DOMAIN", "")
+	t.Setenv("DOMAIN", "example.com")
 	s := newTestServer(t)
 	for _, test := range []struct {
 		path        string
@@ -625,6 +656,7 @@ func TestSitemapAndFeeds(t *testing.T) {
 }
 
 func TestRobotsSitemapUsesRequestURL(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	s := newTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
 	req.Host = "example.com"
@@ -1441,11 +1473,12 @@ func TestCORSMiddleware(t *testing.T) {
 	s := newTestServer(t)
 
 	req := httptest.NewRequest(http.MethodOptions, "/api/v1/timezones", nil)
+	req.Header.Set("Access-Control-Request-Method", http.MethodGet)
 	rec := httptest.NewRecorder()
 	serveTestRequest(s, rec, req)
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("OPTIONS status = %d, want %d", rec.Code, http.StatusOK)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("OPTIONS status = %d, want %d", rec.Code, http.StatusNoContent)
 	}
 	if rec.Header().Get("Access-Control-Allow-Origin") != "*" {
 		t.Errorf("Access-Control-Allow-Origin = %q, want *", rec.Header().Get("Access-Control-Allow-Origin"))

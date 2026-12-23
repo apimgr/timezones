@@ -66,6 +66,30 @@ func TestDebugHandlersReturnSanitizedDiagnostics(t *testing.T) {
 	}
 }
 
+func TestDebugComponentGalleryRendersThemeDirectionAndSizes(t *testing.T) {
+	s := newTestServer(t)
+	response := httptest.NewRecorder()
+	s.handleDebugComponents(response, httptest.NewRequest(http.MethodGet, "/debug/components", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("component gallery status = %d, body=%s", response.Code, response.Body.String())
+	}
+	body := response.Body.String()
+	for _, expected := range []string{
+		`data-theme="light" dir="ltr"`,
+		`data-theme="light" dir="rtl"`,
+		`data-theme="dark" dir="ltr"`,
+		`data-theme="dark" dir="rtl"`,
+		`class="btn btn-primary btn-xl"`,
+		`class="input input-sm"`,
+		`aria-invalid="true"`,
+		`aria-busy="true"`,
+	} {
+		if !strings.Contains(body, expected) {
+			t.Errorf("component gallery is missing %q", expected)
+		}
+	}
+}
+
 func TestDebugOperatorAuthenticationAndUnavailableServices(t *testing.T) {
 	s := newTestServer(t)
 	s.SetDatabase(nil)

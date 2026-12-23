@@ -10,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/network"
+	"github.com/chromedp/chromedp"
 	"gopkg.in/yaml.v3"
 )
 
@@ -106,6 +109,53 @@ func TestDebugVariablesAndCommandLineRedactSecrets(t *testing.T) {
 		}
 		if strings.Contains(string(body), secrets.Server.Token) {
 			t.Fatalf("%s exposed the operator token", endpoint)
+		}
+	}
+}
+
+func TestDebugComponentGalleryThemesAndDirections(t *testing.T) {
+	secretData, err := os.ReadFile(os.Getenv("E2E_OPERATOR_SECRET_FILE"))
+	if err != nil {
+		t.Fatalf("read E2E operator secret: %v", err)
+	}
+	var secrets struct {
+		Server struct {
+			Token string `yaml:"token"`
+		} `yaml:"server"`
+	}
+	if err := yaml.Unmarshal(secretData, &secrets); err != nil || secrets.Server.Token == "" {
+		t.Fatalf("parse E2E operator secret: %v", err)
+	}
+	ctx, cancel := browserContext(t, false)
+	defer cancel()
+	var gallery struct {
+		Variants      int      `json:"variants"`
+		Missing       []string `json:"missing"`
+		Indeterminate bool     `json:"indeterminate"`
+		ThemeColors   []string `json:"themeColors"`
+	}
+	if err := chromedp.Run(ctx,
+		network.Enable(),
+		network.SetExtraHTTPHeaders(network.Headers{"Authorization": "Bearer " + secrets.Server.Token, "Accept": "text/html"}),
+		chromedp.Navigate(baseURL()+"/debug/components"),
+		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.Evaluate(`(()=>{const variants=[...document.querySelectorAll('.section-card[data-theme][dir]')];const missing=[];for(const theme of ['dark','light'])for(const dir of ['ltr','rtl'])if(!variants.some(node=>node.dataset.theme===theme&&node.dir===dir))missing.push(theme+'/'+dir);for(const selector of ['.btn-xl','.input-sm','.toggle','.check-box','.tile-xl','.badge-warning','.alert-error','.toast-removing','.tag--removable','.progress-lg','.panel[open]'])if(!document.querySelector(selector))missing.push(selector);const themeColors=['dark','light'].map(theme=>getComputedStyle(variants.find(node=>node.dataset.theme===theme)).backgroundColor);return {variants:variants.length,missing,indeterminate:document.querySelector('[data-indeterminate]')?.indeterminate===true,themeColors}})()`, &gallery),
+	); err != nil {
+		t.Fatalf("open component gallery: %v", err)
+	}
+	if gallery.Variants != 4 || len(gallery.Missing) != 0 || !gallery.Indeterminate || len(gallery.ThemeColors) != 2 || gallery.ThemeColors[0] == gallery.ThemeColors[1] {
+		t.Fatalf("component gallery variants=%d missing=%v indeterminate=%t themeColors=%v", gallery.Variants, gallery.Missing, gallery.Indeterminate, gallery.ThemeColors)
+	}
+	for _, width := range []int{320, 768, 1280} {
+		var overflow bool
+		if err := chromedp.Run(ctx,
+			emulation.SetDeviceMetricsOverride(int64(width), 900, 1, false),
+			chromedp.Evaluate(`document.documentElement.scrollWidth>innerWidth`, &overflow),
+		); err != nil {
+			t.Fatalf("check gallery at %dpx: %v", width, err)
+		}
+		if overflow {
+			t.Errorf("component gallery overflows at %dpx", width)
 		}
 	}
 }

@@ -30,6 +30,7 @@ export VERSION RUN_USER SET_UID
 PROJECT_ROOT=$(cd -- "$SCRIPT_SRC_DIR/.." && pwd)
 PROJECT_NAME=$(sed -n 's/^project_name:[[:space:]]*//p' "$PROJECT_ROOT/IDEA.md" | head -n1)
 PROJECT_ORG=$(sed -n 's/^project_org:[[:space:]]*//p' "$PROJECT_ROOT/IDEA.md" | head -n1)
+INTERNAL_NAME=$(sed -n 's/^internal_name:[[:space:]]*//p' "$PROJECT_ROOT/IDEA.md" | head -n1)
 IMAGE=${IMAGE:-}
 TOR_WAIT=${TOR_WAIT:-180}
 REQUIRE_OVERLAY=${REQUIRE_OVERLAY:-0}
@@ -55,9 +56,10 @@ if ! command -v docker >/dev/null 2>&1; then
   printf 'ERROR: docker is required for the runtime image check\n' >&2
   exit 69
 fi
-TEMP_ROOT=${TMPDIR:-/tmp}/$PROJECT_ORG
-mkdir -p "$TEMP_ROOT"
-TEMP_DIR=$(mktemp -d "$TEMP_ROOT/${PROJECT_NAME}-XXXXXX")
+TMP_ROOT=${TMPDIR:-$HOME/.local/tmp}
+PROJECT_TMP_DIR=${PROJECT_TMP_DIR:-$TMP_ROOT/$PROJECT_ORG/$INTERNAL_NAME}
+mkdir -p "$PROJECT_TMP_DIR/runs"
+TEMP_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${PROJECT_NAME}-XXXXXX")
 chmod 700 "$TEMP_DIR"
 mkdir -p "$TEMP_DIR/config" "$TEMP_DIR/data"
 CONTAINER_NAME="$PROJECT_NAME-image-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"

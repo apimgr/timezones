@@ -15,7 +15,8 @@ if [[ -z "$PROJECT_NAME" || -z "$PROJECT_ORG" || -z "$INTERNAL_NAME" || -z "$SER
   echo "ERROR: project_name, project_org, internal_name, binary, and client_binary must be defined in IDEA.md" >&2
   exit 78
 fi
-TEMP_ROOT=${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}
+TMP_ROOT=${TMPDIR:-$HOME/.local/tmp}
+PROJECT_TMP_DIR=${PROJECT_TMP_DIR:-$TMP_ROOT/$PROJECT_ORG/$INTERNAL_NAME}
 TEMP_DIR=
 NETWORK_NAME=
 SERVER_NAME=
@@ -41,13 +42,12 @@ if ! command -v docker >/dev/null 2>&1; then
   echo 'ERROR: Docker is required for browser E2E testing' >&2
   exit 69
 fi
-mkdir -p "$TEMP_ROOT/runs"
-TEMP_DIR=$(mktemp -d "$TEMP_ROOT/runs/${INTERNAL_NAME}-XXXXXX")
+mkdir -p "$PROJECT_TMP_DIR/runs"
+TEMP_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")
 chmod 700 "$TEMP_DIR"
-GO_CACHE=${GO_CACHE:-$TEMP_DIR/go/pkg/mod}
-GO_BUILD=${GO_BUILD:-$TEMP_DIR/go/build}
-BIN_DIR=${BINDIR:-$TEMP_DIR/binaries}
-RELEASE_DIR=$TEMP_DIR/releases
+GO_CACHE=${GO_CACHE:-$PROJECT_TMP_DIR/go/mod}
+GO_BUILD=${GO_BUILD:-$PROJECT_TMP_DIR/go/build}
+BIN_DIR=$PROJECT_TMP_DIR/go/bin
 mkdir -p "$GO_CACHE" "$GO_BUILD" "$BIN_DIR"
 mkdir -p "$TEMP_DIR/runtime/config" "$TEMP_DIR/runtime/data" "$TEMP_DIR/runtime/logs" "$TEMP_DIR/runtime/backup" "$TEMP_DIR/suite/tests/e2e" "$TEMP_DIR/artifacts"
 mkdir -p "$TEMP_DIR/runtime/config/server.d"
@@ -81,7 +81,7 @@ docker run --rm --name "$(__random_name)" \
   -addext subjectAltName=DNS:timezones.test >/dev/null 2>&1
 
 echo 'Building the server binary with the project Docker toolchain...'
-make -C "$PROJECT_ROOT" build PLATFORMS= BINDIR="$BIN_DIR" RELDIR="$RELEASE_DIR" GO_CACHE="$GO_CACHE" GO_BUILD="$GO_BUILD"
+"$SCRIPT_DIR/build_binaries.sh"
 cp "$BIN_DIR/$SERVER_BINARY" "$TEMP_DIR/runtime/$SERVER_BINARY"
 chmod 755 "$TEMP_DIR/runtime/$SERVER_BINARY"
 cp "$PROJECT_ROOT/go.mod" "$PROJECT_ROOT/go.sum" "$TEMP_DIR/suite/"
@@ -140,12 +140,13 @@ if [[ -n "${TIMEZONES_E2E_TEST_FILTER:-}" ]]; then
   E2E_TEST_ARGS=(-tags e2e -run "$TIMEZONES_E2E_TEST_FILTER" -v ./tests/e2e/...)
 fi
 timeout -k 30 "$TIMEOUT" docker run --rm --no-healthcheck --name "$RUNNER_NAME" \
-  --network "$NETWORK_NAME" --memory=2g --cpus=2 \
+  --network "$NETWORK_NAME" --add-host="timezones.test:$SERVER_IP" --memory=2g --cpus=2 \
   -v "$TEMP_DIR/suite:/suite:ro" -v "$GO_CACHE:/usr/local/share/go/pkg/mod:ro" \
   -v "$TEMP_DIR/runtime/config:/test-config:ro" \
   -v "$TEMP_DIR/artifacts:/artifacts" \
   -v "$GO_BUILD:/usr/local/share/go/cache" -w /suite \
   -e E2E_BASE_URL="https://timezones.test:$PORT" \
+  -e E2E_SERVER_IP="$SERVER_IP" -e E2E_SERVER_CERT_FILE=/test-config/server.crt \
   -e E2E_OPERATOR_SECRET_FILE=/test-config/secrets.yml \
   -e E2E_CDP_ENDPOINT="http://$BROWSER_IP:9222" \
   -e E2E_ARTIFACTS=/artifacts \

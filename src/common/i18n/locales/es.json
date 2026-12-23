@@ -983,8 +983,13 @@
     "banner_admin_token_label": "Token de administrador (se muestra una vez)"
   },
   "homepage": {
-    "title": "{project_name}",
+    "title": "Buscar una zona horaria",
     "description": "Te damos la bienvenida a la referencia de zonas horarias.",
+    "actions": {
+      "browse-timezones": {
+        "label": "Examinar zonas horarias"
+      }
+    },
     "sections": {}
   },
   "update": {

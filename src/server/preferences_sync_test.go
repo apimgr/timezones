@@ -11,6 +11,7 @@ import (
 )
 
 func TestPreferenceSyncExportContentNegotiation(t *testing.T) {
+	t.Setenv("DOMAIN", "timezones.example")
 	s := newTestServer(t)
 	request := httptest.NewRequest(http.MethodGet, "/server/preferences/sync", nil)
 	request.Host = "timezones.example"

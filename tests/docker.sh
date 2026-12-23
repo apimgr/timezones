@@ -15,7 +15,8 @@ if [[ -z "$PROJECT_NAME" || -z "$PROJECT_ORG" || -z "$INTERNAL_NAME" || -z "$SER
   echo "ERROR: project_name, project_org, internal_name, binary, and client_binary must be defined in IDEA.md" >&2
   exit 78
 fi
-TEMP_ROOT=${TMPDIR:-/tmp}/$PROJECT_ORG
+TMP_ROOT=${TMPDIR:-$HOME/.local/tmp}
+PROJECT_TMP_DIR=${PROJECT_TMP_DIR:-$TMP_ROOT/$PROJECT_ORG/$INTERNAL_NAME}
 TEMP_DIR=
 CONTAINER_NAME=
 
@@ -33,13 +34,12 @@ if ! command -v docker >/dev/null 2>&1; then
   exit 69
 fi
 
-mkdir -p "$TEMP_ROOT"
-TEMP_DIR=$(mktemp -d "$TEMP_ROOT/${INTERNAL_NAME}-XXXXXX")
+mkdir -p "$PROJECT_TMP_DIR/runs"
+TEMP_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")
 chmod 700 "$TEMP_DIR"
-GO_CACHE=${GO_CACHE:-$TEMP_DIR/go/pkg/mod}
-GO_BUILD=${GO_BUILD:-$TEMP_DIR/go/build}
-BIN_DIR=${BINDIR:-$TEMP_DIR/binaries}
-RELEASE_DIR=$TEMP_DIR/releases
+GO_CACHE=${GO_CACHE:-$PROJECT_TMP_DIR/go/mod}
+GO_BUILD=${GO_BUILD:-$PROJECT_TMP_DIR/go/build}
+BIN_DIR=$PROJECT_TMP_DIR/go/bin
 TOR_WAIT=${TOR_WAIT:-300}
 I2P_WAIT=${I2P_WAIT:-600}
 REQUIRE_OVERLAY=${REQUIRE_OVERLAY:-0}
@@ -50,8 +50,8 @@ mkdir -p "$TEMP_DIR/config" "$TEMP_DIR/data" "$TEMP_DIR/logs"
 if [[ -x "$BIN_DIR/$SERVER_BINARY" && -x "$BIN_DIR/$CLIENT_BINARY" ]]; then
   echo "Using supplied server and CLI binaries from $BIN_DIR..."
 else
-  echo "Building server and CLI in the Go Docker toolchain..."
-  make -C "$PROJECT_ROOT" build BINDIR="$BIN_DIR" RELDIR="$RELEASE_DIR" GO_CACHE="$GO_CACHE" GO_BUILD="$GO_BUILD"
+  echo 'Building server and CLI in the Go Docker toolchain...'
+  "$SCRIPT_DIR/build_binaries.sh"
 fi
 
 CONTAINER_NAME="$PROJECT_NAME-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"

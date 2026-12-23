@@ -984,8 +984,13 @@
     "banner_admin_token_label": "Token amministratore (mostrato una volta)"
   },
   "homepage": {
-    "title": "{project_name}",
+    "title": "Trova un fuso orario",
     "description": "Benvenuto nel riferimento sui fusi orari.",
+    "actions": {
+      "browse-timezones": {
+        "label": "Sfoglia i record dei fusi orari"
+      }
+    },
     "sections": {}
   },
   "update": {

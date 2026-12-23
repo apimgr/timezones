@@ -23,17 +23,20 @@ BUILD_DATE := $(shell date -u -d @$(BUILD_EPOCH) +%Y-%m-%dT%H:%M:%SZ)
 # Official site source order: site.txt, OFFICIAL_SITE environment variable, then empty.
 OFFICIAL_SITE := $(shell if [ -f site.txt ]; then cat site.txt; else printf '%s' "$${OFFICIAL_SITE:-}"; fi)
 
-BINDIR ?= binaries
-RELDIR ?= releases
+TMP_ROOT ?= $(if $(TMPDIR),$(TMPDIR),$(HOME)/.local/tmp)
+PROJECT_TMP_DIR ?= $(TMP_ROOT)/$(PROJECT_ORG)/$(INTERNAL_NAME)
+export PROJECT_TMP_DIR
+BINDIR ?= $(PROJECT_TMP_DIR)/go/bin
+RELDIR ?= $(PROJECT_TMP_DIR)/go/release
 PLATFORMS ?= linux/amd64,linux/arm64,darwin/amd64,darwin/arm64,windows/amd64,windows/arm64,freebsd/amd64,freebsd/arm64
 REGISTRY ?= ghcr.io/$(PROJECT_ORG)/$(PROJECT_NAME)
 PLATFORM_REPO_URL := $(shell git remote get-url origin 2>/dev/null | sed -E 's/\.git$$//')
 PROJECT_DESCRIPTION := Timezones provides a comprehensive reference dataset of world timezones through a versioned REST API, GraphQL endpoint, and web interface.
 MAINTAINER_NAME ?= $(PROJECT_ORG)
 MAINTAINER_EMAIL ?=
-GO_CACHE ?= $(HOME)/go/pkg/mod
-GO_BUILD ?= $(HOME)/.cache/go-build/$(PROJECT_NAME)
-DOCKER_MEM ?= 4g
+GO_CACHE ?= $(PROJECT_TMP_DIR)/go/mod
+GO_BUILD ?= $(PROJECT_TMP_DIR)/go/build
+DOCKER_MEM ?= 8g
 DOCKER_CPUS ?= 2
 DOCKER_CPU_SHARES ?= 256
 DOCKER_TIMEOUT ?= 3600
@@ -44,10 +47,13 @@ DEBUG_GCFLAGS := all=-N -l
 GO_DOCKER_RUN := timeout -k 30 $(DOCKER_TIMEOUT) docker run --rm --no-healthcheck \
 	--name $(PROJECT_NAME)-$$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n') \
 	--memory=$(DOCKER_MEM) --cpus=$(DOCKER_CPUS) --cpu-shares=$(DOCKER_CPU_SHARES) \
-	-v "$(CURDIR):/app" \
+	-v "$(PWD):/app" \
+	-v "$(PROJECT_TMP_DIR):$(PROJECT_TMP_DIR)" \
 	-v "$(GO_CACHE):/usr/local/share/go/pkg/mod" \
 	-v "$(GO_BUILD):/usr/local/share/go/cache" \
-	-w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false
+	-w /app -e PROJECT_TMP_DIR="$(PROJECT_TMP_DIR)" \
+	-e GOMODCACHE=/usr/local/share/go/pkg/mod -e GOCACHE=/usr/local/share/go/cache \
+	-e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false
 GO_DOCKER := $(GO_DOCKER_RUN) casjaysdev/go:latest
 
 .DEFAULT_GOAL := help
@@ -136,7 +142,8 @@ docker:
 test:
 	@mkdir -p "$(GO_CACHE)" "$(GO_BUILD)"
 	@echo "Running tests with coverage..."
-	@$(GO_DOCKER) sh -c 'set -eu; mkdir -p "$${TMPDIR:-/tmp}/$(PROJECT_ORG)"; TEST_TMP=$$(mktemp -d "$${TMPDIR:-/tmp}/$(PROJECT_ORG)/$(INTERNAL_NAME)-XXXXXX"); trap "rm -rf \"$$TEST_TMP\"" EXIT; export TMPDIR="$$TEST_TMP"; COVDIR="$$TEST_TMP/coverage"; mkdir -p "$$COVDIR/data"; go mod download; go vet ./...; staticcheck ./...; govulncheck ./...; if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh; shfmt -d -i 2 -ci tests/*.sh; fi; go test -v -cover ./... -args -test.gocoverdir="$$COVDIR/data"; go tool covdata textfmt -i="$$COVDIR/data" -o="$$COVDIR/coverage.out"; COVERAGE=$$(go tool cover -func="$$COVDIR/coverage.out" | awk "\$$1 == \"total:\" {gsub(\"%\", \"\", \$$3); print \$$3}"); echo "Coverage: $$COVERAGE%"; awk -v coverage="$$COVERAGE" "BEGIN { exit !(coverage >= 60) }"'
+	@mkdir -p "$(PROJECT_TMP_DIR)/runs"
+	@$(GO_DOCKER) sh -c 'set -eu; RUN_DIR=$$(mktemp -d "$(PROJECT_TMP_DIR)/runs/$(INTERNAL_NAME)-XXXXXX"); trap "rm -r -- \"$$RUN_DIR\"" EXIT; export TMPDIR="$$RUN_DIR"; COVDIR="$$RUN_DIR/coverage"; mkdir -p "$$COVDIR/data"; go mod download; go vet ./...; staticcheck ./...; govulncheck ./...; if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh; shfmt -d -i 2 -ci tests/*.sh; fi; go test -v -cover ./... -args -test.gocoverdir="$$COVDIR/data"; go tool covdata textfmt -i="$$COVDIR/data" -o="$$COVDIR/coverage.out"; COVERAGE=$$(go tool cover -func="$$COVDIR/coverage.out" | awk "\$$1 == \"total:\" {gsub(\"%\", \"\", \$$3); print \$$3}"); echo "Coverage: $$COVERAGE%"; awk -v coverage="$$COVERAGE" "BEGIN { exit !(coverage >= 60) }"'
 	@echo "Running the binary checks (start, --help, --version, CLI)..."
 	@./tests/run_tests.sh
 

@@ -229,6 +229,22 @@ func (s *Server) handleDebugError500(w http.ResponseWriter, r *http.Request) {
 	s.renderPageError(w, r, http.StatusInternalServerError, "Internal Server Error", "A deterministic debug error was requested.")
 }
 
+func (s *Server) handleDebugComponents(w http.ResponseWriter, r *http.Request) {
+	data, err := s.pageControlsReadOnly(w, r)
+	if err != nil {
+		s.renderPageError(w, r, http.StatusInternalServerError, "Internal Server Error", "The component gallery could not be prepared.")
+		return
+	}
+	data["Page"], data["Title"] = "debug-components", "Component gallery"
+	data["GalleryVariants"] = []struct {
+		Theme     string
+		Direction string
+	}{{"light", "ltr"}, {"light", "rtl"}, {"dark", "ltr"}, {"dark", "rtl"}}
+	if err := renderTemplate(w, "base.html", data); err != nil {
+		s.renderPageError(w, r, http.StatusInternalServerError, "Internal Server Error", "The component gallery could not be displayed.")
+	}
+}
+
 func writeDebugJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

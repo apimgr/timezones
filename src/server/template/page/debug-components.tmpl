@@ -1,0 +1,92 @@
+{{define "debug-components"}}
+<main class="container stack">
+    <header class="page-header">
+        <h1 class="page-title">Component gallery</h1>
+        <p class="page-lead">Shared component sizes and common states across themes and directions.</p>
+    </header>
+    {{range .GalleryVariants}}
+    <section class="section-card stack theme-{{.Theme}}" data-theme="{{.Theme}}" dir="{{.Direction}}" aria-labelledby="gallery-{{.Theme}}-{{.Direction}}">
+        <h2 id="gallery-{{.Theme}}-{{.Direction}}">{{.Theme}} theme, {{.Direction}} direction</h2>
+        <div class="cluster" aria-label="Button states">
+            <button class="btn btn-primary" type="button">Default</button>
+            <button class="btn btn-secondary btn-sm" type="button">Small</button>
+            <button class="btn btn-primary btn-lg" type="button">Large</button>
+            <button class="btn btn-primary btn-xl" type="button">Extra large</button>
+            <button class="btn btn-primary" type="button" disabled>Disabled</button>
+            <button class="btn btn-primary" type="button" aria-busy="true">Loading</button>
+            <button class="btn btn-primary" type="button" aria-pressed="true">Pressed</button>
+            <button class="btn btn-danger" type="button">Danger</button>
+            <button class="btn btn-ghost" type="button">Ghost</button>
+            <button class="btn btn-icon" type="button" aria-label="Close">×</button>
+        </div>
+        <div class="stack" role="group" aria-label="Input states">
+            <label class="form-group">Default input<input class="input" type="text" value="Example value"></label>
+            <label class="form-group">Small input<input class="input input-sm" type="text" value="Compact value"></label>
+            <label class="form-group">Large input<input class="input input-lg" type="text" value="Prominent value"></label>
+            <label class="form-group form-group--error">Invalid input<input class="input" type="email" value="invalid" aria-invalid="true"><span class="form-group-error">Enter a valid email address.</span></label>
+            <label class="form-group form-group--success">Successful input<input class="input" type="text" value="Accepted"><span class="form-group-help">Value accepted.</span></label>
+            <label class="form-group">Disabled input<input class="input" type="text" value="Unavailable" disabled></label>
+            <label class="form-group">Read only input<input class="input" type="text" value="Fixed value" readonly></label>
+            <label class="form-group">Select<select class="input input-sm"><option>Selected item</option></select></label>
+            <label class="form-group">Textarea<textarea class="input" rows="2">Example text</textarea></label>
+            <div class="filter-bar"><label class="filter-bar-field">Filter<select class="input"><option>All items</option></select></label><details class="filter-bar-toggle"><summary>More filters</summary><label class="check"><input class="check-box" type="checkbox"><span class="check-label">Include archived</span></label></details></div>
+            <fieldset class="stack"><legend>Toggle states</legend>
+                <label class="toggle"><input class="check-box visually-hidden" type="checkbox"><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">Off</span></label>
+                <label class="toggle toggle-sm"><input class="check-box visually-hidden" type="checkbox" checked><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">On, small</span></label>
+                <label class="toggle toggle-lg"><input class="check-box visually-hidden" type="checkbox" disabled><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">Off, disabled</span></label>
+                <label class="toggle"><input class="check-box visually-hidden" type="checkbox" checked disabled><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">On, disabled</span></label>
+            </fieldset>
+            <fieldset class="stack"><legend>Check and radio states</legend>
+                <label class="check"><input class="check-box" type="checkbox"><span class="check-label">Unchecked</span></label>
+                <label class="check"><input class="check-box" type="checkbox" checked><span class="check-label">Checked</span></label>
+                <label class="check"><input class="check-box" type="checkbox" checked disabled><span class="check-label">Disabled checked</span></label>
+                <label class="check"><input class="check-box" type="checkbox" data-indeterminate aria-checked="mixed"><span class="check-label">Indeterminate</span></label>
+                <label class="check"><input class="check-box" type="radio" name="gallery-choice"><span class="check-label">Radio choice</span></label>
+            </fieldset>
+        </div>
+        <section class="stack" aria-label="Badges and alerts">
+            <div class="cluster"><span class="badge badge-ok">OK</span><span class="badge badge-warning">Warning</span><span class="badge badge-error">Error</span><span class="badge badge-info">Info</span><span class="badge badge-neutral">Neutral</span><span class="badge badge-sm">Small</span><span class="badge badge-lg">Large</span></div>
+            <div class="alert alert-info"><strong class="alert-title">Information</strong><p>Informational state.</p></div>
+            <div class="alert alert-success"><strong class="alert-title">Success</strong><p>Successful state.</p></div>
+            <div class="alert alert-warning"><strong class="alert-title">Warning</strong><p>Warning state.</p></div>
+            <div class="alert alert-error"><strong class="alert-title">Error</strong><p>Error state.</p></div>
+        </section>
+        <section class="stack" aria-label="Toast and banner states">
+            <div class="toast-container" aria-live="polite">
+                <div class="toast toast-success" role="status"><span class="toast-icon" aria-hidden="true">✓</span><span class="toast-message">Saved successfully.</span><button class="toast-close" type="button" aria-label="Dismiss">×</button><progress class="toast-progress" max="100" value="60"></progress></div>
+                <div class="toast toast-info" role="status"><span class="toast-icon" aria-hidden="true">i</span><span class="toast-message">Information.</span><button class="toast-close" type="button" aria-label="Dismiss">×</button></div>
+                <div class="toast toast-warning" role="alert"><span class="toast-icon" aria-hidden="true">!</span><span class="toast-message">Review this warning.</span><button class="toast-close" type="button" aria-label="Dismiss">×</button></div>
+                <div class="toast toast-error toast-removing" role="alert"><span class="toast-icon" aria-hidden="true">×</span><span class="toast-message">A dismissing error.</span><button class="toast-close" type="button" aria-label="Dismiss">×</button></div>
+            </div>
+            <div class="site-banner site-banner-info"><span class="site-banner-icon" aria-hidden="true">i</span><span class="site-banner-text">Information banner</span><button class="site-banner-dismiss" type="button">Dismiss</button></div>
+            <div class="site-banner site-banner-warning"><span class="site-banner-icon" aria-hidden="true">!</span><span class="site-banner-text">Warning banner</span><button class="site-banner-close" type="button" aria-label="Dismiss">×</button></div>
+            <div class="site-banner site-banner-error"><span class="site-banner-icon" aria-hidden="true">×</span><span class="site-banner-text">Error banner</span></div>
+            <div class="site-banner site-banner-success"><span class="site-banner-icon" aria-hidden="true">✓</span><span class="site-banner-text">Success banner</span></div>
+        </section>
+        <section class="stack" aria-label="Data and status components">
+            <div class="table-wrapper"><table class="data-table"><thead><tr><th aria-sort="ascending">Name</th><th>Value</th></tr></thead><tbody><tr><td>One row</td><td>Short value</td></tr><tr><td>Many rows</td><td>Long value wraps at narrow widths</td></tr></tbody></table></div>
+            <div class="stats-grid"><div class="stat"><span class="stat-label">Short value</span><span class="stat-value">12</span></div><div class="stat"><span class="stat-label">Long value</span><span class="stat-value">A long value that wraps at narrow widths</span></div></div>
+            <progress class="progress progress-sm" max="100" value="50">50%</progress>
+            <progress class="progress progress-lg" max="100">Loading</progress>
+            <div class="empty-state empty-state-lg"><span class="empty-state-icon icon icon-hero" aria-hidden="true">○</span><h3 class="empty-state-title">No results</h3><p class="empty-state-message">Try a different search.</p></div>
+            <div class="empty-state empty-state-xl"><span class="empty-state-icon icon icon-hero" aria-hidden="true">○</span><h3 class="empty-state-title">Nothing saved</h3><p class="empty-state-message">Choose an item to continue.</p></div>
+            <div class="cluster"><span class="icon icon-sm" aria-hidden="true">◦</span><span class="icon icon-lg" aria-hidden="true">◦</span><span class="icon icon-xl" aria-hidden="true">◦</span><span class="icon icon--mirror" aria-hidden="true">→</span></div>
+            <div class="grid"><button class="tile tile-sm" type="button" aria-checked="false"><span class="tile-icon" aria-hidden="true">◉</span><span class="tile-label">Small tile</span></button><button class="tile tile-lg" type="button" aria-checked="true"><span class="tile-icon" aria-hidden="true">◉</span><span class="tile-label">Selected tile</span></button><button class="tile tile-xl" type="button" disabled><span class="tile-icon" aria-hidden="true">◉</span><span class="tile-label">Disabled tile</span></button></div>
+        </section>
+        <section class="stack" aria-label="Navigation and result components">
+            <nav class="nav-links" aria-label="Gallery navigation"><a class="nav-link" href="#gallery">Default link</a><a class="nav-link" href="#gallery" aria-current="page">Current page</a></nav>
+            <ul class="hub-list"><li class="hub-item"><a class="hub-link" href="#gallery"><span class="hub-title">Hub entry</span><span class="hub-desc">A focusable feature link.</span></a></li></ul>
+            <ul class="result-list result-list--grid"><li class="result-item"><a class="result-title" href="#gallery">A long result title which wraps cleanly</a><p class="result-meta">Result metadata</p><p class="result-desc">A long URL https://example.invalid/a/very/long/path/wraps-without-overflowing</p><div class="result-actions"><a href="#gallery">Open result</a></div></li></ul>
+            <nav class="pagination" aria-label="Pagination"><a class="pagination-link" href="#gallery" aria-disabled="true">Previous</a><a class="pagination-link" href="#gallery" aria-current="page">1</a><a class="pagination-link" href="#gallery">2</a><span class="pagination-info">Page 1 of 2</span></nav>
+            <ul class="tag-list"><li class="tag"><a class="tag-link" href="#gallery">Example tag</a><span class="tag-meta">2</span></li><li class="tag tag--removable"><span>Removable tag</span><form class="tag-form" action="#" method="get"><button class="tag-remove" type="submit">Remove</button></form></li></ul>
+            <details class="panel panel--wide" open><summary class="panel-header"><span class="panel-title">Open panel</span><span class="panel-chevron" aria-hidden="true">⌄</span></summary><div class="panel-toolbar"><span>Panel toolbar</span><div class="panel-actions"><button class="btn btn-sm" type="button">Action</button></div></div><div class="panel-body">Panel content</div></details>
+            <details class="panel"><summary class="panel-header"><span class="panel-title">Closed panel</span><span class="panel-chevron" aria-hidden="true">⌄</span></summary><div class="panel-body">Hidden until opened</div></details>
+            <section class="panel"><header class="panel-header"><h3 class="panel-title">Empty panel</h3></header><div class="panel-body"><div class="empty-state"><h4 class="empty-state-title">No entries</h4><p class="empty-state-message">Add one to get started.</p></div></div></section>
+            <section class="panel"><header class="panel-header"><h3 class="panel-title">Error panel</h3></header><div class="panel-body"><div class="alert alert-error" role="alert">Panel content could not be loaded.</div></div></section>
+            <button class="btn" type="button" popovertarget="gallery-popover">Open popover</button><div class="modal" id="gallery-popover" popover>Popover content</div>
+            <dialog class="modal" open aria-labelledby="gallery-dialog-title"><div class="modal-header"><h3 id="gallery-dialog-title">Open dialog</h3></div><div class="modal-body">Dialog content</div><div class="cluster modal-actions"><button class="btn btn-secondary" type="button">Cancel</button><button class="btn btn-primary" type="button">Confirm</button></div></dialog>
+        </section>
+    </section>
+    {{end}}
+</main>
+{{end}}

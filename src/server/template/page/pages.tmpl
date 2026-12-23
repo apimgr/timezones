@@ -32,7 +32,6 @@
     <h3>{{t "about.project_links"}}</h3>
     <ul>
         <li><a href="https://github.com/apimgr/timezones">{{t "common.source"}}</a></li>
-        <li><a href="https://apimgr-timezones.readthedocs.io/en/latest/">{{t "about.documentation"}}</a></li>
         <li><a href="https://github.com/apimgr/timezones/blob/main/LICENSE.md">{{t "common.license"}}</a></li>
     </ul>
 </section>
@@ -432,28 +431,27 @@
         <label for="timezone-query">{{t "timezones.search_label"}}</label>
         <div class="cluster"><input class="input" id="timezone-query" name="q" type="search" maxlength="128" value="{{.SearchQuery}}"><button class="btn btn-primary" type="submit">{{t "common.search"}}</button></div>
     </form>
-    {{if .Pagination.Total}}<p>{{.RecordsLabel}} · {{.PageLabel}}</p>{{else}}<p>{{t "timezones.none"}}</p>{{end}}
+    {{if .Pagination.Total}}<p class="text-muted" role="status">{{.RecordsLabel}} · {{.PageLabel}}</p>{{else}}<div class="empty-state"><h3 class="empty-state-title">{{t "timezones.none"}}</h3><p class="empty-state-message">{{t "timezones.no_match"}}</p></div>{{end}}
 </section>
 <section class="section-card" aria-labelledby="timezones-results-heading">
     <h2 id="timezones-results-heading">{{t "timezones.results"}}</h2>
-    <div class="grid">
+    <ol class="result-list">
         {{range .Records}}
-        <article class="section-card stack">
-            <h2>{{.Value}}</h2>
-            <p>{{.Text}}</p>
-            <dl>
-                <div><dt>{{t "timezones.abbreviation"}}</dt><dd>{{.Abbr}}</dd></div>
-                <div><dt>{{t "timezones.offset"}}</dt><dd>{{printf "%+.2f" .Offset}} {{t "common.hours"}}</dd></div>
-                <div><dt>{{t "timezones.dst"}}</dt><dd>{{.IsDST}}</dd></div>
-                <div><dt>{{t "timezones.identifiers"}}</dt><dd>{{range $i, $identifier := .UTC}}{{if $i}}, {{end}}<a href="{{path $.BaseURL (printf "/timezones/current/%s" $identifier)}}"><code>{{$identifier}}</code></a>{{end}}</dd></div>
-            </dl>
-        </article>
-        {{else}}<p>{{t "timezones.no_match"}}</p>{{end}}
-    </div>
+        {{$record := .}}
+        <li class="result-item">
+            {{with index $record.UTC 0}}<a class="result-title" href="{{path $.BaseURL (printf "/timezones/utc/%s" .)}}">{{$record.Value}}</a>{{else}}<span class="result-title">{{$record.Value}}</span>{{end}}
+            <p class="result-meta">{{t "timezones.abbreviation"}}: {{$record.Abbr}} · {{t "timezones.offset"}}: {{printf "%+.2f" $record.Offset}} {{t "common.hours"}}</p>
+            <p class="result-desc">{{$record.Text}}</p>
+            <ul class="tag-list"><li class="tag">{{if $record.IsDST}}{{t "timezones.dst"}}{{else}}{{t "stats.no_dst"}}{{end}}</li></ul>
+            <div class="result-actions"><span class="result-meta">{{t "timezones.identifiers"}}</span>{{range $record.UTC}}<a class="btn btn-secondary btn-sm" href="{{path $.BaseURL (printf "/timezones/current/%s" .)}}"><code>{{.}}</code></a>{{end}}</div>
+        </li>
+        {{else}}<li class="empty-state"><h3 class="empty-state-title">{{t "timezones.no_match"}}</h3></li>{{end}}
+    </ol>
     {{if gt .Pagination.Pages 1}}
-    <nav aria-label="{{t "timezones.pagination"}}">
-        {{if .PreviousURL}}<a href="{{.PreviousURL}}">{{t "timezones.previous"}}</a>{{end}}
-        {{if .NextURL}}<a href="{{.NextURL}}">{{t "timezones.next"}}</a>{{end}}
+    <nav class="pagination" aria-label="{{t "timezones.pagination"}}">
+        {{if .PreviousURL}}<a class="pagination-link" href="{{.PreviousURL}}" rel="prev">{{t "timezones.previous"}}</a>{{else}}<span class="pagination-link" aria-disabled="true">{{t "timezones.previous"}}</span>{{end}}
+        <span class="pagination-info text-muted">{{.PageLabel}}</span>
+        {{if .NextURL}}<a class="pagination-link" href="{{.NextURL}}" rel="next">{{t "timezones.next"}}</a>{{else}}<span class="pagination-link" aria-disabled="true">{{t "timezones.next"}}</span>{{end}}
     </nav>
     {{end}}
 </section>

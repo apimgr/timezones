@@ -1,7 +1,21 @@
 {{define "home"}}
-<header class="page-header text-center">
+<header class="page-header page-header--hero text-center stack">
     <h1 class="page-title">{{.Homepage.Title}}</h1>
     <p class="page-lead">{{.Homepage.Description}}</p>
+    <form class="search-form search-form--lead" role="search" method="get" action="{{path .BaseURL "/timezones/search"}}">
+        <div class="search-form-row">
+            <label class="visually-hidden" for="homepage-search-q">{{t "home.find"}}</label>
+            <input class="input input-lg search-form-input" id="homepage-search-q" name="q" type="search" enterkeyhint="search" maxlength="128" placeholder="{{t "home.search_placeholder"}}">
+            <button class="btn btn-primary btn-lg" type="submit">{{t "home.find"}}</button>
+        </div>
+    </form>
+    {{if .Homepage.Actions}}
+    <div class="cluster">
+        {{range .Homepage.Actions}}
+        {{if .Primary}}<a class="btn btn-primary btn-lg" href="{{path $.BaseURL .URL}}">{{.Label}}</a>{{else}}<a class="btn btn-secondary btn-lg" href="{{path $.BaseURL .URL}}">{{.Label}}</a>{{end}}
+        {{end}}
+    </div>
+    {{end}}
 </header>
 {{range $section := .Homepage.Sections}}
 <section class="section-card stack" id="homepage-section-{{.ID}}" aria-labelledby="homepage-section-title-{{.ID}}">

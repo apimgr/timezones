@@ -987,8 +987,13 @@
     "banner_admin_token_label": "رمز المدير (يُعرض مرة واحدة)"
   },
   "homepage": {
-    "title": "{project_name}",
+    "title": "العثور على منطقة زمنية",
     "description": "مرحبًا بك في مرجع المناطق الزمنية.",
+    "actions": {
+      "browse-timezones": {
+        "label": "تصفح سجلات المناطق الزمنية"
+      }
+    },
     "sections": {}
   },
   "update": {

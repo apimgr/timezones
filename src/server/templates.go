@@ -99,6 +99,8 @@ func templatePageName(page string) string {
 	switch page {
 	case "home":
 		return "home"
+	case "debug-components":
+		return "debug-components"
 	case "about", "help", "mcp-help", "privacy", "preferences", "preferences-sync", "tokens", "terms", "dpo", "health", "swagger", "graphql", "timezones", "stats", "current-time", "error":
 		return page
 	case "security", "security-policy", "security-thanks", "security-report", "contact", "contact-review", "contact-received", "security-review", "security-received":

@@ -983,8 +983,13 @@
     "banner_admin_token_label": "Jeton administrateur (affiché une fois)"
   },
   "homepage": {
-    "title": "{project_name}",
+    "title": "Trouver un fuseau horaire",
     "description": "Bienvenue dans la référence des fuseaux horaires.",
+    "actions": {
+      "browse-timezones": {
+        "label": "Parcourir les fuseaux horaires"
+      }
+    },
     "sections": {}
   },
   "update": {

@@ -23,7 +23,7 @@ func TestTier1SSRProjectFeatures(t *testing.T) {
 		{"abbreviation lookup", "/timezones/abbr/EST", "text/html", "text/html", "Eastern Standard Time", 200},
 		{"IANA lookup", "/timezones/utc/America/New_York", "text/html", "text/html", "America/New_York", 200},
 		{"display name lookup", "/timezones/value/Eastern%20Standard%20Time", "text/html", "text/html", "Eastern Standard Time", 200},
-		{"random timezone", "/timezones/random", "text/html", "text/html", "timezone-result", 200},
+		{"random timezone", "/timezones/random", "text/html", "text/html", "result-item", 200},
 		{"current time", "/timezones/current/America/New_York", "text/html", "text/html", "America/New_York", 200},
 		{"statistics", "/stats", "text/html", "text/html", "Timezone records", 200},
 		{"count", "/count", "text/html", "text/html", "Timezone records", 200},
@@ -68,6 +68,39 @@ func TestTier1SSRProjectFeatures(t *testing.T) {
 						t.Errorf("SSR document missing %q", required)
 					}
 				}
+			}
+		})
+	}
+}
+
+func TestTier1SSRDoesNotLinkToUnconfiguredDocsHost(t *testing.T) {
+	cases := []struct {
+		name, path, accept string
+	}{
+		{"about page", "/server/about", "text/html"},
+		{"about API", "/api/v1/server/about", "application/json"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			request, err := http.NewRequest(http.MethodGet, baseURL()+tc.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set("Accept", tc.accept)
+			response, err := http.DefaultClient.Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			body, err := io.ReadAll(response.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response.StatusCode != http.StatusOK {
+				t.Fatalf("status=%d, want %d; body=%s", response.StatusCode, http.StatusOK, body)
+			}
+			if strings.Contains(strings.ToLower(string(body)), "readthedocs.io") {
+				t.Fatalf("response advertises an unavailable documentation host: %s", body)
 			}
 		})
 	}

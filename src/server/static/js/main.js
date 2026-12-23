@@ -3,6 +3,12 @@ const navigation = document.querySelector('.nav-links');
 const navigationPanel = document.getElementById('nav-panel');
 const menuToggle = document.querySelector('.nav-toggle');
 
+document.querySelectorAll('[data-indeterminate]').forEach((control) => {
+  if (control instanceof HTMLInputElement && control.type === 'checkbox') {
+    control.indeterminate = true;
+  }
+});
+
 function updateNavigationMode() {
   if (!navigation) return;
   const overflow = window.matchMedia('(min-width: 768px)').matches

@@ -3,8 +3,21 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 )
+
+func TestRootVersionFlagPrintsBuildMetadata(t *testing.T) {
+	root := newRootCommand()
+	root.SetArgs([]string{"--version"})
+	output, err := captureShellOutput(t, root.Execute)
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if !strings.Contains(output, Version+" ("+CommitID+")") {
+		t.Fatalf("version output %q does not include build metadata", output)
+	}
+}
 
 func TestAsCommandErrorFindsWrappedErrors(t *testing.T) {
 	want := &commandError{code: 78, message: "invalid configuration"}

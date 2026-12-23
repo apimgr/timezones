@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -60,6 +61,9 @@ type Server struct {
 	schedulerStatus func() bool
 	routes          []Route
 	accessLogger    interface{ Request(logging.Request) error }
+	urlLearningMu   sync.Mutex
+	urlSamples      map[string][]time.Time
+	learnedOrigins  map[string]string
 }
 
 // New creates a new HTTP server
@@ -732,18 +736,104 @@ func (s *Server) setupRoutes() {
 // corsMiddleware adds CORS headers
 func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cors := config.GetCORS()
-		w.Header().Set("Access-Control-Allow-Origin", cors)
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		cfg := s.currentConfig()
+		cors := strings.TrimSpace(cfg.WebSecurity.CORS)
+		if cors == "" {
+			origins, _ := configValueAt(cfg.Values, "server", "cors", "allowed_origins").([]any)
+			if len(origins) == 1 {
+				if origin, ok := origins[0].(string); ok && strings.TrimSpace(origin) == "" {
+					cors = ""
+				} else {
+					cors = "*"
+				}
+			} else {
+				cors = "*"
+			}
+		}
+		if cors != "" {
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Accept, X-Requested-With, Authorization, X-CSRF-Token, X-XSRF-Token, MCP-Protocol-Version, Mcp-Method, Mcp-Name")
+			w.Header().Set("Access-Control-Max-Age", "86400")
+		}
+		if cors == "*" {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		}
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if cors != "" && cors != "*" && origin != "" {
+			allowed := map[string]bool{}
+			for _, value := range strings.Split(cors, ",") {
+				value = strings.TrimSpace(value)
+				if value == "fqdn" {
+					value = s.requestURLOrigin(r)
+				}
+				if value != "" && value != "remote" && value != "fqdn" {
+					allowed[value] = true
+				}
+			}
+			for _, host := range configuredDomains(os.Getenv("DOMAIN")) {
+				host = strings.TrimPrefix(host, "*.")
+				allowed["https://"+host] = true
+			}
+			for _, learned := range s.learnedURLOrigins() {
+				allowed[learned] = true
+			}
+			if allowed[origin] {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Set("Access-Control-Allow-Credentials", "true")
+			}
+		}
 
 		if r.Method == "OPTIONS" {
-			w.WriteHeader(http.StatusOK)
+			requested := strings.TrimSpace(r.Header.Get("Access-Control-Request-Method"))
+			if requested == "" {
+				http.NotFound(w, r)
+				return
+			}
+			if _, ok := s.routeFor(requested, r.URL.Path); !ok {
+				for _, name := range []string{"Access-Control-Allow-Origin", "Access-Control-Allow-Credentials", "Access-Control-Allow-Methods", "Access-Control-Allow-Headers", "Access-Control-Max-Age"} {
+					w.Header().Del(name)
+				}
+				http.NotFound(w, r)
+				return
+			}
+			methods := s.corsMethods(r.URL.Path)
+			if cors != "" && methods != "" {
+				w.Header().Set("Access-Control-Allow-Methods", methods)
+			}
+			w.WriteHeader(http.StatusNoContent)
 			return
+		}
+		if methods := s.corsMethods(r.URL.Path); cors != "" && methods != "" {
+			w.Header().Set("Access-Control-Allow-Methods", methods)
 		}
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) corsMethods(path string) string {
+	seen := map[string]bool{}
+	methods := []string{}
+	for _, route := range s.routes {
+		if !s.routeRegistry().pathMatches(route.Path, path) {
+			continue
+		}
+		method := strings.ToUpper(route.Method)
+		if method == http.MethodGet && !seen[http.MethodHead] {
+			methods = append(methods, http.MethodHead)
+			seen[http.MethodHead] = true
+		}
+		if !seen[method] {
+			methods = append(methods, method)
+			seen[method] = true
+		}
+	}
+	if len(methods) == 0 {
+		return ""
+	}
+	if !seen[http.MethodOptions] {
+		methods = append(methods, http.MethodOptions)
+	}
+	return strings.Join(methods, ", ")
 }
 
 // securityHeadersMiddleware adds security headers
@@ -755,7 +845,13 @@ func (s *Server) securityHeadersMiddleware(next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		captchaSources := append([]string{"'self'"}, s.contactCaptchaCSPOrigins(r)...)
 		captchaPolicy := strings.Join(captchaSources, " ")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src "+captchaPolicy+"; style-src 'self'; img-src 'self' data:; font-src 'self' data:; connect-src "+captchaPolicy+"; frame-src "+captchaPolicy+"; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
+		connectSources := []string{"'self'"}
+		for _, host := range configuredDomains(os.Getenv("DOMAIN")) {
+			connectSources = append(connectSources, "https://"+strings.TrimPrefix(host, "*."))
+		}
+		connectSources = append(connectSources, s.learnedURLOrigins()...)
+		connectPolicy := strings.Join(connectSources, " ")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src "+captchaPolicy+"; style-src 'self'; img-src 'self' data:; font-src 'self' data:; connect-src "+connectPolicy+"; frame-src "+captchaPolicy+"; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		next.ServeHTTP(w, r)
 	})

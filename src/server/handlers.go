@@ -62,10 +62,18 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 }
 
 type homepageData struct {
-	Title       string            `json:"title"`
-	Description string            `json:"description"`
-	Actions     []homepageAction  `json:"actions"`
-	Sections    []homepageSection `json:"sections"`
+	Title         string            `json:"title"`
+	Description   string            `json:"description"`
+	Badge         *homepageBadge    `json:"badge"`
+	LeadComponent *string           `json:"lead_component"`
+	Actions       []homepageAction  `json:"actions"`
+	Stats         []homepageStat    `json:"stats"`
+	Sections      []homepageSection `json:"sections"`
+}
+
+type homepageBadge struct {
+	Label  string `json:"label"`
+	Status string `json:"status"`
 }
 
 type homepageAction struct {
@@ -73,6 +81,12 @@ type homepageAction struct {
 	Label   string `json:"label"`
 	URL     string `json:"url"`
 	Primary bool   `json:"primary"`
+}
+
+type homepageStat struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Value string `json:"value"`
 }
 
 type homepageSection struct {
@@ -90,11 +104,19 @@ type homepageItem struct {
 }
 
 func homepageContract(lang string) homepageData {
+	leadComponent := "timezone-search"
 	return homepageData{
-		Title:       i18n.TranslateFormat(lang, "homepage.title", map[string]string{"project_name": "Timezones"}),
-		Description: i18n.Translate(lang, "homepage.description"),
-		Actions:     []homepageAction{},
-		Sections:    []homepageSection{},
+		Title:         i18n.TranslateFormat(lang, "homepage.title", map[string]string{"project_name": "Timezones"}),
+		Description:   i18n.Translate(lang, "homepage.description"),
+		LeadComponent: &leadComponent,
+		Actions: []homepageAction{{
+			ID:      "browse-timezones",
+			Label:   i18n.Translate(lang, "homepage.actions.browse-timezones.label"),
+			URL:     "/timezones",
+			Primary: false,
+		}},
+		Stats:    []homepageStat{},
+		Sections: []homepageSection{},
 	}
 }
 

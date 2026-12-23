@@ -20,6 +20,9 @@ stages:
 .go-job:
   image: $BUILD_IMAGE
   before_script:
+    - export PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
+    - export GOMODCACHE="$PROJECT_TMP_DIR/go/mod" GOCACHE="$PROJECT_TMP_DIR/go/build"
+    - mkdir -p "$PROJECT_TMP_DIR/runs" "$GOMODCACHE" "$GOCACHE"
     - export VERSION="${CI_COMMIT_TAG#v}"
     - '[ -n "$CI_COMMIT_TAG" ] || VERSION="${CI_COMMIT_SHA:0:7}"'
     - export COMMIT_ID="${CI_COMMIT_SHA:0:7}"
@@ -43,11 +46,10 @@ test:
   stage: test
   script:
     - |
-      mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
-      COVDIR="$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")"
-      trap 'rm -rf "$COVDIR"' EXIT
+      COVDIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")"
+      trap 'rm -r -- "$COVDIR"' EXIT
       mkdir -p "$COVDIR/data"
-      go test -cover ./... -args -test.gocoverdir="$COVDIR/data"
+      TMPDIR="$COVDIR" go test -cover ./... -args -test.gocoverdir="$COVDIR/data"
       go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
       PCT="$(go tool cover -func="$COVDIR/coverage.out" | awk '/^total:/ {gsub("%", "", $3); print int($3)}')"
       test "$PCT" -ge 60 || { echo "coverage ${PCT}% is below the 60% threshold"; exit 1; }

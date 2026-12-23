@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -57,6 +58,55 @@ func TestBuildURLUsesTrustedProxyHeaders(t *testing.T) {
 	request = request.WithContext(context.WithValue(request.Context(), trustedProxyContextKey{}, true))
 	if got := server.buildURL(request, "/server/security"); got != "https://public.example/gateway/server/security" {
 		t.Fatalf("trusted proxy URL = %q", got)
+	}
+}
+
+func TestTrustedProxyHostsBecomeLearnedAfterPerHostThreshold(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	cfg := config.DefaultConfig()
+	server := New(nil, cfg, "127.0.0.1", "8080", "test", "", "")
+	request := httptest.NewRequest("GET", "http://internal.example/path", nil)
+	request.Header.Set("X-Forwarded-Proto", "https")
+	request = request.WithContext(context.WithValue(request.Context(), trustedProxyContextKey{}, true))
+	for _, host := range []string{"example.com", "www.example.com"} {
+		request.Header.Set("X-Forwarded-Host", host)
+		for range 3 {
+			server.buildURL(request, "/")
+		}
+	}
+	if got := server.GetBaseDomain(); got != "example.com" {
+		t.Fatalf("learned base domain = %q, want example.com", got)
+	}
+	if got := server.GetWildcardDomain(); got != "*.example.com" {
+		t.Fatalf("learned wildcard = %q, want *.example.com", got)
+	}
+	if got := len(server.learnedURLOrigins()); got != 2 {
+		t.Fatalf("learned origins = %d, want 2", got)
+	}
+	cfg.WebSecurity.CORS = "remote"
+	server.SetConfig(cfg)
+	corsRequest := httptest.NewRequest("GET", "/api/v1/timezones", nil)
+	corsRequest.Header.Set("Origin", "https://example.com")
+	corsResponse := httptest.NewRecorder()
+	server.corsMiddleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(corsResponse, corsRequest)
+	if got := corsResponse.Header().Get("Access-Control-Allow-Origin"); got != "https://example.com" {
+		t.Fatalf("learned CORS origin = %q", got)
+	}
+	if got := corsResponse.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
+		t.Fatalf("learned CORS credentials = %q", got)
+	}
+}
+
+func TestNormalizeDomainEntry(t *testing.T) {
+	for _, test := range []struct{ input, want string }{
+		{"https://MyApp.com:8443/path?q=1", "myapp.com"},
+		{"myapp.com.", "myapp.com"},
+		{"ftp://myapp.com", ""},
+		{"user@myapp.com", ""},
+	} {
+		if got := NormalizeDomainEntry(test.input); got != test.want {
+			t.Errorf("NormalizeDomainEntry(%q) = %q, want %q", test.input, got, test.want)
+		}
 	}
 }
 

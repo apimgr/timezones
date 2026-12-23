@@ -1571,7 +1571,6 @@ func builtInAboutMarkdown(s *Server) string {
 		"- Access the data through REST, GraphQL, the web interface, and the companion `timezones-cli` client.\n\n" +
 		"## Links\n\n" +
 		"- [Source code](https://github.com/apimgr/timezones)\n" +
-		"- [Documentation](https://apimgr-timezones.readthedocs.io/en/latest/)\n" +
 		"- [License](https://github.com/apimgr/timezones/blob/main/LICENSE.md)\n\n" +
 		"## Attribution\n\n" +
 		"The timezone dataset is sourced from [dmfilipenko/timezones.json](https://github.com/dmfilipenko/timezones.json). IP geolocation uses DB-IP data."
