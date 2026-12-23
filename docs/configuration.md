@@ -161,8 +161,7 @@ application secrets are encrypted with `security.encryption_key`.
 | `compression.types` | `[text/html, text/css, text/javascript, application/json, application/xml]` |
 | `proxy.additional` | `[]` |
 | `proxy.client_ip_header` | `auto` |
-| `web.allowed_origins` | `[*]` |
-| `web.allow_credentials` / `max_age` | `true` / `86400` |
+| `web.cors` | `*` |
 | `healthz.root.enabled` | `false` |
 | `limit.read.requests` / `window` | `120` / `60` |
 | `limit.write.requests` / `window` | `10` / `60` |
@@ -174,8 +173,13 @@ application secrets are encrypted with `security.encryption_key`.
 | `url_detection.learning` / `min_samples` / `sample_window` | `true` / `3` / `5m` |
 | `url_detection.log_changes` / `live_reload` | `true` / `true` |
 
-The two bucket settings are lists of numeric histogram boundaries. Rate-limit
-window values are seconds. Empty token settings do not create credentials.
+The `web.cors` policy accepts `*`, an empty value, `fqdn`, `remote`, or a
+comma-separated origin list. `*` allows all origins without credentials;
+empty disables CORS headers. A list adds the configured `DOMAIN` hosts and
+trusted-proxy-learned origins. URL learning counts samples per host within the
+configured window; a host is learned after three trusted-proxy requests by
+default. The two bucket settings are lists of numeric histogram boundaries.
+Rate-limit window values are seconds. Empty token settings do not create credentials.
 The rate limiter is always enabled. Counters are persisted in `server.db` for
 the default `memory` cache and for `none`; a configured Valkey or Redis cache
 uses its external counter backend. If that backend is unavailable, requests
