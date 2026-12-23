@@ -7,6 +7,7 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -55,6 +56,9 @@ var disclosureMu sync.RWMutex
 var firstStartDisclosure func(string)
 var legacySecretMu sync.RWMutex
 var importLegacySecret func(name string, value any) error
+var migrationBackupWriter = func(path string, content []byte) error {
+	return writeAtomic(path, content, 0600)
+}
 
 // SetAuditSecretGeneratedWriter installs the server audit integration for
 // first-start secret creation. The callback receives only the event name and
@@ -160,13 +164,16 @@ func ReadStartupSettings(path string) StartupSettings {
 		root, _ := parsed.values["server"].(map[string]any)
 		filtered := map[string]any{}
 		serverValues := map[string]any{}
-		for _, key := range []string{"port", "address", "daemonize", "pidfile"} {
+		for _, key := range []string{"port", "address", "daemonize", "pid", "pidfile"} {
 			if value, ok := root[key]; ok {
 				serverValues[key] = value
 			}
 		}
 		if len(serverValues) == 0 {
 			return
+		}
+		if _, hasPID := serverValues["pid"]; hasPID {
+			delete(serverValues, "pidfile")
 		}
 		filtered["server"] = serverValues
 		filtered = substituteEnvironment(filtered)
@@ -417,6 +424,22 @@ func loadMerged(path string, firstRun bool) (*Config, error) {
 	values := defaultValues()
 	origins := defaultSourceInfo(values)
 	sources := []string{}
+	secretPath := filepath.Join(filepath.Dir(path), "secrets.yml")
+	migrationSecretValues := map[string]any{}
+	if parsedSecrets, secretErr := readConfigFile(secretPath); secretErr == nil {
+		migrationSecretValues = canonicalConfigValuesToRuntime(parsedSecrets.values)
+		migrationSecretValues = migrateLegacyValues(migrationSecretValues)
+		filterSecretConfig(migrationSecretValues, "", parsedSecrets.lines, secretPath)
+	}
+	degradedReasons := []string{}
+	addDegradedReason := func(reason string) {
+		for _, existing := range degradedReasons {
+			if existing == reason {
+				return
+			}
+		}
+		degradedReasons = append(degradedReasons, reason)
+	}
 	base, err := readConfigFile(path)
 	if err != nil {
 		log.Printf("WARN: ignoring unreadable config file %s: %v", path, err)
@@ -432,15 +455,79 @@ func loadMerged(path string, firstRun bool) (*Config, error) {
 	} else {
 		lastGoodFiles[path] = base
 	}
+	dropIns, dropInErr := configDropIns(activeDropInDir(filepath.Dir(path)))
+	if dropInErr != nil {
+		log.Printf("WARN: cannot list server.d: %v", dropInErr)
+	}
+	dnsState := dnsProviderLayerState{}
 	if err == nil {
-		warnUnknownConfigKeys(base.values, path, base.lines)
-		base.values = migrateLegacyValues(base.values)
+		dnsState.observe(base.values)
+	}
+	for _, dropIn := range dropIns {
+		parsed, parseErr := readConfigFile(dropIn)
+		if parseErr != nil {
+			parsed = lastGoodFiles[dropIn]
+		}
+		if parsed.values != nil {
+			dnsState.observe(parsed.values)
+		}
+	}
+	dnsMigrationValues := map[string]any{}
+	dnsMigrationOrigins := map[string]sourceInfo{}
+	if err == nil {
+		dnsMigrationValues = mergeValues(dnsMigrationValues, canonicalConfigValuesToRuntime(base.values), defaultValues(), "", dnsMigrationOrigins, nil, path)
+	}
+	for _, dropIn := range dropIns {
+		if layer, layerErr := readConfigFile(dropIn); layerErr == nil {
+			dnsMigrationValues = mergeValues(dnsMigrationValues, canonicalConfigValuesToRuntime(layer.values), defaultValues(), "", dnsMigrationOrigins, nil, dropIn)
+		}
+	}
+	if layer, layerErr := readConfigFile(secretPath); layerErr == nil {
+		dnsMigrationValues = mergeValues(dnsMigrationValues, canonicalConfigValuesToRuntime(layer.values), defaultValues(), "", dnsMigrationOrigins, nil, secretPath)
+	}
+	applyMigrationEncryptionKey(dnsMigrationValues, migrationSecretValues)
+	if _, hasCanonicalProvider := valueAt(dnsMigrationValues, "server.ssl.letsencrypt.dns_provider"); !hasCanonicalProvider {
+		for _, legacyPath := range []string{"server.ssl.letsencrypt.provider", "server.ssl.dns01.provider"} {
+			if provider, exists := valueAt(dnsMigrationValues, legacyPath); exists {
+				setValue(dnsMigrationValues, "server.ssl.letsencrypt.dns_provider", cloneValue(provider))
+				break
+			}
+		}
+	}
+	dnsMigrationError := legacyDNSCredentialMigrationError(dnsMigrationValues)
+	dnsMigrationBlocked := dnsMigrationError != nil
+	if dnsMigrationBlocked {
+		addDegradedReason("config_migration_failed")
+		log.Printf("ERROR: cannot migrate legacy DNS credentials; key server.ssl.letsencrypt.credentials_encrypted; health degraded: %v", dnsMigrationError)
+	}
+	if dnsState.conflicts() {
+		addDegradedReason("config_conflict")
+		log.Printf("ERROR: conflicting legacy DNS provider aliases server.ssl.dns01.provider and server.ssl.letsencrypt.provider; health degraded")
+	}
+	if err == nil {
+		base.values = canonicalConfigValuesToRuntime(base.values)
+		base.lines = canonicalConfigLinesToRuntime(base.lines)
+		_, sourceHasEncryptionKey := valueAt(base.values, "server.security.encryption_key")
+		applyMigrationEncryptionKey(base.values, migrationSecretValues)
+		if dnsState.hasCanonical {
+			removeLegacyDNSProviderAliases(base.values)
+		}
+		warningValues := base.values
+		if dnsState.conflicts() {
+			warningValues = cloneMap(base.values)
+			removeLegacyDNSProviderAliases(warningValues)
+		}
+		warnUnknownConfigKeys(warningValues, path, base.lines)
+		base.values = migrateLegacyValuesForDNSStateAndCredentials(base.values, dnsState, dnsMigrationBlocked)
+		if !sourceHasEncryptionKey {
+			deleteValue(base.values, "server.security.encryption_key")
+		}
+		if dnsState.conflicts() && hasLegacyDNSCredentials(base.values) {
+			addDegradedReason("config_migration_failed")
+			log.Printf("ERROR: cannot migrate legacy DNS credentials in %s; key server.ssl.letsencrypt.credentials_encrypted; health degraded: provider aliases conflict", path)
+		}
 		values = mergeValues(values, base.values, defaultValues(), "", origins, base.lines, path)
 		sources = append(sources, path)
-	}
-	dropIns, err := configDropIns(activeDropInDir(filepath.Dir(path)))
-	if err != nil {
-		log.Printf("WARN: cannot list server.d: %v", err)
 	}
 	for _, dropIn := range dropIns {
 		parsed, parseErr := readConfigFile(dropIn)
@@ -453,35 +540,64 @@ func loadMerged(path string, firstRun bool) (*Config, error) {
 		} else {
 			lastGoodFiles[dropIn] = parsed
 		}
-		warnUnknownConfigKeys(parsed.values, dropIn, parsed.lines)
-		parsed.values = migrateLegacyValues(parsed.values)
+		parsed.values = canonicalConfigValuesToRuntime(parsed.values)
+		parsed.lines = canonicalConfigLinesToRuntime(parsed.lines)
+		_, sourceHasEncryptionKey := valueAt(parsed.values, "server.security.encryption_key")
+		applyMigrationEncryptionKey(parsed.values, migrationSecretValues)
+		if dnsState.hasCanonical {
+			removeLegacyDNSProviderAliases(parsed.values)
+		}
+		warningValues := parsed.values
+		if dnsState.conflicts() {
+			warningValues = cloneMap(parsed.values)
+			removeLegacyDNSProviderAliases(warningValues)
+		}
+		warnUnknownConfigKeys(warningValues, dropIn, parsed.lines)
+		parsed.values = migrateLegacyValuesForDNSStateAndCredentials(parsed.values, dnsState, dnsMigrationBlocked)
+		if !sourceHasEncryptionKey {
+			deleteValue(parsed.values, "server.security.encryption_key")
+		}
+		if dnsState.conflicts() && hasLegacyDNSCredentials(parsed.values) {
+			addDegradedReason("config_migration_failed")
+			log.Printf("ERROR: cannot migrate legacy DNS credentials in %s; key server.ssl.letsencrypt.credentials_encrypted; health degraded: provider aliases conflict", dropIn)
+		}
 		slog.Info("loaded configuration drop-in", "file", dropIn)
 		values = mergeValues(values, parsed.values, defaultValues(), "", origins, parsed.lines, dropIn)
 		sources = append(sources, dropIn)
 	}
-	secrets := filepath.Join(filepath.Dir(path), "secrets.yml")
-	if parsed, parseErr := readConfigFile(secrets); parseErr == nil {
-		warnUnknownConfigKeys(parsed.values, secrets, parsed.lines)
-		lastGoodFiles[secrets] = parsed
-		secretValues := cloneMap(parsed.values)
+	if parsed, parseErr := readConfigFile(secretPath); parseErr == nil {
+		lastGoodFiles[secretPath] = parsed
+		secretValues := canonicalConfigValuesToRuntime(cloneMap(parsed.values))
+		parsed.lines = canonicalConfigLinesToRuntime(parsed.lines)
+		warnUnknownConfigKeys(secretValues, secretPath, parsed.lines)
 		secretValues = migrateLegacyValues(secretValues)
-		filterSecretConfig(secretValues, "", parsed.lines, secrets)
-		values = mergeValues(values, secretValues, defaultValues(), "", origins, parsed.lines, secrets)
-		sources = append(sources, secrets)
+		filterSecretConfig(secretValues, "", parsed.lines, secretPath)
+		values = mergeValues(values, secretValues, defaultValues(), "", origins, parsed.lines, secretPath)
+		sources = append(sources, secretPath)
 	} else if !errors.Is(parseErr, os.ErrNotExist) {
+		addDegradedReason("secrets_unreadable")
 		log.Printf("WARN: ignoring unreadable secrets.yml: %v", parseErr)
-		if previous, ok := lastGoodFiles[secrets]; ok {
-			secretValues := cloneMap(previous.values)
+		if previous, ok := lastGoodFiles[secretPath]; ok {
+			secretValues := canonicalConfigValuesToRuntime(cloneMap(previous.values))
+			previous.lines = canonicalConfigLinesToRuntime(previous.lines)
+			warnUnknownConfigKeys(secretValues, secretPath, previous.lines)
 			secretValues = migrateLegacyValues(secretValues)
-			filterSecretConfig(secretValues, "", previous.lines, secrets)
-			values = mergeValues(values, secretValues, defaultValues(), "", origins, previous.lines, secrets)
-			sources = append(sources, secrets)
+			filterSecretConfig(secretValues, "", previous.lines, secretPath)
+			values = mergeValues(values, secretValues, defaultValues(), "", origins, previous.lines, secretPath)
+			sources = append(sources, secretPath)
 		}
 	}
 	values = substituteEnvironmentWithOrigins(values, origins)
 	values = applyEnvironmentOverrides(values, path, firstRun, origins)
+	encryptionVersion, validEncryptionVersion := integerValue(mustValueAt(values, "server.security.encryption_key_version"))
+	if nestedString(values, "server.security.encryption_key") != "" && (!validEncryptionVersion || encryptionVersion < 1) {
+		setValue(values, "server.security.encryption_key_version", 1)
+	}
+	if token := nestedString(values, "server.token"); token != "" && !validServerToken(token) {
+		addDegradedReason("server_token_invalid")
+		log.Printf("ERROR: invalid server token in configuration; authentication fails closed; health degraded")
+	}
 	values = validateValuesLayered(values, defaultValues(), origins, filepath.Dir(path))
-	secretPath := filepath.Join(filepath.Dir(path), "secrets.yml")
 	beforeGenerated := cloneMap(values)
 	values = generateSecrets(secretPath, values)
 	markChangedSources(beforeGenerated, values, origins, "file", secretPath)
@@ -500,7 +616,22 @@ func loadMerged(path string, firstRun bool) (*Config, error) {
 			sources = append(sources, secretPath)
 		}
 	}
-	return configFromValues(values, sources, origins), nil
+	cfg := configFromValues(values, sources, origins)
+	sort.Strings(degradedReasons)
+	cfg.DegradedReasons = degradedReasons
+	return cfg, nil
+}
+
+func validServerToken(token string) bool {
+	if !strings.HasPrefix(token, "adm_") || len(token) != len("adm_")+32 {
+		return false
+	}
+	for _, char := range token[len("adm_"):] {
+		if !(char >= 'A' && char <= 'Z' || char >= 'a' && char <= 'z' || char >= '0' && char <= '9') {
+			return false
+		}
+	}
+	return true
 }
 
 func defaultSourceInfo(values map[string]any) map[string]sourceInfo {
@@ -593,7 +724,7 @@ func secureBackupEncryptionPassword(secretPath string, values map[string]any) ma
 		filterSecretConfig(secrets, "", parsed.lines, secretPath)
 	}
 	setValue(secrets, "server.backup.encryption_password", "enc:v1:"+ciphertext)
-	if err := writeYAMLAtomic(secretPath, secrets, ""); err != nil {
+	if err := writeYAMLAtomic(secretPath, runtimeConfigValuesToCanonical(secrets), ""); err != nil {
 		log.Printf("WARN: cannot persist server.backup.encryption_password")
 		return values
 	}
@@ -621,6 +752,9 @@ func warnUnknownConfigKeys(values map[string]any, source string, lines map[strin
 			}
 			expectedValue, known := expected[key]
 			if !known {
+				if legacyDNSProviderConflict(values) && (path == "server.ssl.dns01.provider" || path == "server.ssl.letsencrypt.provider") {
+					continue
+				}
 				if prefix == "" && allowProjectSections {
 					continue
 				}
@@ -1152,7 +1286,7 @@ func persistConnectionSeed(configPath, key, value string) {
 			filterSecretConfig(secrets, "", parsed.lines, path)
 		}
 		setValue(secrets, key, value)
-		if err := writeYAMLAtomic(path, secrets, ""); err != nil {
+		if err := writeYAMLAtomic(path, runtimeConfigValuesToCanonical(secrets), ""); err != nil {
 			log.Printf("WARN: cannot save %s from environment to secrets.yml: %v", key, err)
 		}
 		return
@@ -1206,6 +1340,10 @@ func generateSecrets(path string, values map[string]any) map[string]any {
 	if len(generated) == 0 {
 		return values
 	}
+	if _, err := readConfigFile(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("WARN: cannot persist generated configuration secrets: secrets.yml is unreadable")
+		return values
+	}
 	secretValues := map[string]any{}
 	for key := range generated {
 		if value, exists := valueAt(values, key); exists {
@@ -1217,7 +1355,7 @@ func generateSecrets(path string, values map[string]any) map[string]any {
 		filterSecretConfig(existingValues, "", existing.lines, path)
 		secretValues = mergeValues(secretValues, existingValues, defaultValues(), "", map[string]sourceInfo{}, existing.lines, path)
 	}
-	if err := writeYAMLAtomic(path, secretValues, ""); err != nil {
+	if err := writeYAMLAtomic(path, runtimeConfigValuesToCanonical(secretValues), ""); err != nil {
 		log.Printf("WARN: cannot persist generated configuration secrets: %v", err)
 	} else {
 		auditMu.RLock()
@@ -1306,7 +1444,7 @@ func secureDNSCredentials(secretPath string, values map[string]any, origins map[
 		filterSecretConfig(secretValues, "", parsed.lines, secretPath)
 	}
 	setValue(secretValues, "server.ssl.letsencrypt.dns_credentials", storedValue)
-	if writeErr := writeYAMLAtomic(secretPath, secretValues, ""); writeErr != nil {
+	if writeErr := writeYAMLAtomic(secretPath, runtimeConfigValuesToCanonical(secretValues), ""); writeErr != nil {
 		log.Printf("WARN: cannot persist encrypted DNS credentials to secrets.yml: %v", writeErr)
 	}
 	return values
@@ -1896,7 +2034,12 @@ func validateValuesOnce(values, defaults map[string]any, origins map[string]sour
 	validateString(result, defaults, origins, "server.api_version", validAPIVersion)
 	normalizeBaseURL(result, defaults, origins)
 	validateString(result, defaults, origins, "server.database.driver", func(value string) bool {
-		return value == "sqlite" || value == "sqlite2" || value == "sqlite3" || value == "libsql" || value == "turso"
+		switch value {
+		case "sqlite", "sqlite2", "sqlite3", "libsql", "turso", "postgres", "mysql", "mariadb", "mssql":
+			return true
+		default:
+			return false
+		}
 	})
 	validateString(result, defaults, origins, "server.database.cache.sync_interval", validPositiveDuration)
 	validateString(result, defaults, origins, "server.database.cache.max_age", validPositiveDuration)
@@ -3264,6 +3407,7 @@ func compactStrings(values []string) []string {
 
 func migrateLegacyValues(values map[string]any) map[string]any {
 	result := cloneMap(values)
+	dnsProviderConflict := legacyDNSProviderConflict(result)
 	move := func(oldPath, newPath string) {
 		if value, ok := valueAt(result, oldPath); ok {
 			if _, exists := valueAt(result, newPath); !exists {
@@ -3345,7 +3489,7 @@ func migrateLegacyValues(values map[string]any) map[string]any {
 		}
 		deleteValue(result, "server.database.primary")
 	}
-	for _, path := range []string{"server.seo.enabled", "server.seo.sitemap.enabled", "server.seo.feed.enabled", "server.seo.opengraph.description", "server.branding.theme_color", "server.branding.source_code_url", "server.admin.path", "server.admin.password", "server.admin.token", "server.admin.username", "server.admin.two_factor", "server.rate_limit.enabled", "server.rate_limit.requests", "server.rate_limit.window", "server.scheduler.enabled", "server.maintenance_mode", "server.i18n.auto_detect", "server.i18n.rtl_languages", "server.i18n.show_selector", "server.i18n.translations_dir", "server.geoip.dir", "server.geoip.databases", "server.geoip.country_mode", "server.database.sqlite", "server.metrics.endpoint", "server.notifications.email_enabled", "server.notifications.webhook_enabled", "server.secret_key", "web.llms.enabled", "web.permissions_policy", "web.honor_dnt", "web.robots.ai_bots", "server.mcp", "server.privacy.content"} {
+	for _, path := range []string{"server.seo.enabled", "server.seo.sitemap.enabled", "server.seo.feed.enabled", "server.seo.opengraph.description", "server.branding.theme_color", "server.branding.source_code_url", "server.admin.path", "server.admin.password", "server.admin.token", "server.admin.username", "server.admin.two_factor", "server.rate_limit.enabled", "server.rate_limit.requests", "server.rate_limit.window", "server.scheduler.enabled", "server.maintenance_mode", "server.i18n.auto_detect", "server.i18n.rtl_languages", "server.i18n.show_selector", "server.i18n.translations_dir", "server.geoip.dir", "server.geoip.databases", "server.geoip.country_mode", "server.database.sqlite", "server.metrics.endpoint", "server.notifications.email_enabled", "server.notifications.webhook_enabled", "server.security.webhook_secret", "server.secret_key", "web.llms.enabled", "web.permissions_policy", "web.honor_dnt", "web.robots.ai_bots", "server.mcp", "server.privacy.content"} {
 		deleteValue(result, path)
 	}
 	deleteValue(result, "server.security_headers")
@@ -3358,28 +3502,27 @@ func migrateLegacyValues(values map[string]any) map[string]any {
 	if len(securityHeaders) == 0 {
 		deleteValue(result, "server.security.headers")
 	}
-	if value, ok := valueAt(result, "server.ssl.dns01"); ok {
+	if value, ok := valueAt(result, "server.ssl.dns01"); ok && !dnsProviderConflict {
 		legacyDNS, _ := value.(map[string]any)
 		if provider, exists := legacyDNS["provider"]; exists {
-			setValue(result, "server.ssl.letsencrypt.dns_provider", cloneValue(provider))
+			setValueIfMissing(result, "server.ssl.letsencrypt.dns_provider", provider)
 		}
-		credentials, exists := legacyDNS["credentials_encrypted"]
-		if !exists {
-			credentials, exists = legacyDNS["credentials"]
-		}
-		if !exists {
-			credentials = map[string]any{}
-			for key, nested := range legacyDNS {
-				if key != "provider" && key != "validated_at" && key != "domain" && key != "domains" {
-					credentials.(map[string]any)[key] = cloneValue(nested)
-				}
+		if _, hasEncrypted := legacyDNS["credentials_encrypted"]; !hasEncrypted {
+			if credentials, exists := legacyDNS["credentials"]; exists {
+				setValueIfMissing(result, "server.ssl.letsencrypt.dns_credentials", credentials)
 			}
 		}
-		setValue(result, "server.ssl.letsencrypt.dns_credentials", cloneValue(credentials))
+	}
+	if !dnsProviderConflict {
+		move("server.ssl.letsencrypt.provider", "server.ssl.letsencrypt.dns_provider")
+	}
+	_ = migrateLegacyDNSCredentials(result)
+	if _, exists := valueAt(result, "server.ssl.dns01.credentials_encrypted"); !exists {
 		deleteValue(result, "server.ssl.dns01")
 	}
-	move("server.ssl.letsencrypt.provider", "server.ssl.letsencrypt.dns_provider")
-	move("server.ssl.letsencrypt.credentials_encrypted", "server.ssl.letsencrypt.dns_credentials")
+	if _, exists := valueAt(result, "server.ssl.letsencrypt.credentials_encrypted"); !exists {
+		deleteValue(result, "server.ssl.letsencrypt.credentials_encrypted")
+	}
 	for _, oldPath := range []string{"server.ssl.letsencrypt.validated_at", "server.ssl.letsencrypt.domain", "server.ssl.letsencrypt.domains"} {
 		deleteValue(result, oldPath)
 	}
@@ -3394,16 +3537,207 @@ func migrateLegacyValues(values map[string]any) map[string]any {
 		}
 		deleteValue(result, "server.https_port")
 	}
+	if compress, ok := valueAt(result, "server.scheduler.tasks.log_rotation.compress"); ok {
+		_, globalExists := valueAt(result, "server.logs.compress")
+		_, auditExists := valueAt(result, "server.logs.audit.compress")
+		if !globalExists && !auditExists {
+			setValue(result, "server.logs.compress", cloneValue(compress))
+		}
+		deleteValue(result, "server.scheduler.tasks.log_rotation.compress")
+	}
 	migrateSchedulerTasks(result)
 	return result
 }
 
+func legacyDNSProviderConflict(values map[string]any) bool {
+	legacy, legacyExists := valueAt(values, "server.ssl.dns01.provider")
+	alternate, alternateExists := valueAt(values, "server.ssl.letsencrypt.provider")
+	_, canonicalExists := valueAt(values, "server.ssl.letsencrypt.dns_provider")
+	return legacyExists && alternateExists && !canonicalExists && !reflect.DeepEqual(legacy, alternate)
+}
+
+type dnsProviderLayerState struct {
+	hasDNS01     bool
+	dns01        any
+	hasLets      bool
+	lets         any
+	hasCanonical bool
+	canonical    any
+}
+
+func (state *dnsProviderLayerState) observe(values map[string]any) {
+	runtime := canonicalConfigValuesToRuntime(cloneMap(values))
+	if value, ok := valueAt(runtime, "server.ssl.dns01.provider"); ok {
+		state.hasDNS01 = true
+		state.dns01 = cloneValue(value)
+	}
+	if value, ok := valueAt(runtime, "server.ssl.letsencrypt.provider"); ok {
+		state.hasLets = true
+		state.lets = cloneValue(value)
+	}
+	if value, ok := valueAt(runtime, "server.ssl.letsencrypt.dns_provider"); ok {
+		state.hasCanonical = true
+		state.canonical = cloneValue(value)
+	}
+}
+
+func (state dnsProviderLayerState) conflicts() bool {
+	return !state.hasCanonical && state.hasDNS01 && state.hasLets && !reflect.DeepEqual(state.dns01, state.lets)
+}
+
+func hasLegacyDNSProviderAlias(values map[string]any) bool {
+	_, hasDNS01 := valueAt(values, "server.ssl.dns01.provider")
+	_, hasLets := valueAt(values, "server.ssl.letsencrypt.provider")
+	return hasDNS01 || hasLets
+}
+
+func hasLegacyDNSCredentials(values map[string]any) bool {
+	_, hasDNS01 := valueAt(values, "server.ssl.dns01.credentials_encrypted")
+	_, hasLets := valueAt(values, "server.ssl.letsencrypt.credentials_encrypted")
+	return hasDNS01 || hasLets
+}
+
+func removeLegacyDNSProviderAliases(values map[string]any) {
+	deleteValue(values, "server.ssl.dns01.provider")
+	deleteValue(values, "server.ssl.letsencrypt.provider")
+}
+
+func migrateLegacyValuesForDNSState(values map[string]any, state dnsProviderLayerState) map[string]any {
+	if state.hasCanonical {
+		removeLegacyDNSProviderAliases(values)
+		return migrateLegacyValues(values)
+	}
+	if !state.conflicts() {
+		return migrateLegacyValues(values)
+	}
+	legacyValues := map[string]any{}
+	for _, path := range []string{"server.ssl.dns01.provider", "server.ssl.letsencrypt.provider"} {
+		if value, exists := valueAt(values, path); exists {
+			legacyValues[path] = cloneValue(value)
+			deleteValue(values, path)
+		}
+	}
+	result := migrateLegacyValues(values)
+	deleteValue(result, "server.ssl.letsencrypt.dns_provider")
+	for path, value := range legacyValues {
+		setValue(result, path, value)
+	}
+	return result
+}
+
+func migrateLegacyValuesForDNSStateAndCredentials(values map[string]any, state dnsProviderLayerState, credentialsBlocked bool) map[string]any {
+	if !credentialsBlocked {
+		return migrateLegacyValuesForDNSState(values, state)
+	}
+	result := cloneMap(values)
+	legacy := map[string]any{}
+	for _, path := range []string{"server.ssl.dns01.credentials_encrypted", "server.ssl.letsencrypt.credentials_encrypted"} {
+		if value, exists := valueAt(result, path); exists {
+			legacy[path] = cloneValue(value)
+			deleteValue(result, path)
+		}
+	}
+	result = migrateLegacyValuesForDNSState(result, state)
+	for path, value := range legacy {
+		setValue(result, path, value)
+	}
+	return result
+}
+
+func legacyDNSCredentialMigrationError(values map[string]any) error {
+	if !hasLegacyDNSCredentials(values) {
+		return nil
+	}
+	if legacyDNSProviderConflict(values) {
+		return errors.New("DNS provider aliases conflict")
+	}
+	pending := map[string]struct{}{}
+	for _, legacyPath := range []string{"server.ssl.dns01.credentials_encrypted", "server.ssl.letsencrypt.credentials_encrypted"} {
+		if _, exists := valueAt(values, legacyPath); !exists {
+			continue
+		}
+		provider, exists := valueAt(values, "server.ssl.letsencrypt.dns_provider")
+		if !exists {
+			provider, exists = valueAt(values, "server.ssl.dns01.provider")
+		}
+		providerID, validType := provider.(string)
+		if !exists || !validType || !regexp.MustCompile(`^[A-Za-z0-9_-]+$`).MatchString(providerID) {
+			return errors.New("DNS provider is missing or invalid")
+		}
+		encoded, validType := valueAt(values, legacyPath)
+		ciphertext, validString := encoded.(string)
+		if !validType || !validString || !strings.HasPrefix(ciphertext, "enc:v1:") {
+			return errors.New("legacy DNS credentials are not enc:v1 data")
+		}
+		key, err := decodeEncryptionKey(nestedString(values, "server.security.encryption_key"))
+		if err != nil {
+			return errors.New("security encryption key is unavailable")
+		}
+		plaintext, err := decryptCredential(key, strings.TrimPrefix(ciphertext, "enc:v1:"))
+		if err != nil {
+			return errors.New("legacy DNS credentials could not be decrypted")
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal([]byte(plaintext), &decoded); err != nil || decoded == nil {
+			return errors.New("legacy DNS credentials are not a JSON object")
+		}
+		for name, raw := range decoded {
+			if !regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`).MatchString(name) {
+				return errors.New("legacy DNS credential name is invalid")
+			}
+			if _, ok := raw.(string); !ok {
+				return errors.New("legacy DNS credential value is not a string")
+			}
+			if _, exists := valueAt(values, "server.ssl.letsencrypt.dns_credentials."+name); exists {
+				return errors.New("legacy DNS credential collides with a canonical credential")
+			}
+			if _, exists := pending[name]; exists {
+				return errors.New("legacy DNS credential aliases collide")
+			}
+			pending[name] = struct{}{}
+		}
+	}
+	return nil
+}
+
+func migrateLegacyDNSCredentials(values map[string]any) error {
+	if err := legacyDNSCredentialMigrationError(values); err != nil {
+		return err
+	}
+	for _, legacyPath := range []string{"server.ssl.dns01.credentials_encrypted", "server.ssl.letsencrypt.credentials_encrypted"} {
+		raw, exists := valueAt(values, legacyPath)
+		if !exists {
+			continue
+		}
+		key, _ := decodeEncryptionKey(nestedString(values, "server.security.encryption_key"))
+		encoded := strings.TrimPrefix(valueString(raw), "enc:v1:")
+		plaintext, _ := decryptCredential(key, encoded)
+		decoded := map[string]any{}
+		_ = json.Unmarshal([]byte(plaintext), &decoded)
+		for name, value := range decoded {
+			setValue(values, "server.ssl.letsencrypt.dns_credentials."+name, cloneValue(value))
+		}
+		deleteValue(values, legacyPath)
+	}
+	return nil
+}
+
 func moveLegacyTree(values map[string]any, oldPath, newPath string, raw any) {
 	if mapping, ok := raw.(map[string]any); ok && len(mapping) > 0 {
+		if newPath == "server.branding.tagline" || newPath == "server.branding.description" || strings.HasPrefix(newPath, "server.branding.content.") && strings.HasSuffix(newPath, ".body") {
+			if _, exists := valueAt(values, newPath); !exists {
+				setValue(values, newPath, cloneValue(raw))
+			}
+			return
+		}
 		for key, value := range mapping {
 			moveLegacyTree(values, oldPath+"."+key, newPath+"."+key, value)
 		}
 		return
+	}
+	parts := strings.Split(newPath, ".")
+	if len(parts) > 4 {
+		newPath = strings.Join(parts[:3], ".") + "." + strings.Join(parts[3:], "_")
 	}
 	if _, exists := valueAt(values, newPath); !exists {
 		setValue(values, newPath, cloneValue(raw))
@@ -3514,6 +3848,17 @@ func migrateDropInDirectory(path string) error {
 
 func migrateConfigLayout(path string) error {
 	secretPath := filepath.Join(filepath.Dir(path), "secrets.yml")
+	dropIns, err := configDropIns(activeDropInDir(filepath.Dir(path)))
+	if err != nil {
+		return err
+	}
+	dnsState := dnsProviderLayerState{}
+	for _, file := range append([]string{path}, dropIns...) {
+		parsed, readErr := readConfigFile(file)
+		if readErr == nil {
+			dnsState.observe(parsed.values)
+		}
+	}
 	existingSecretFileValues := map[string]any{}
 	existingSecrets := map[string]any{}
 	secretData, secretReadErr := os.ReadFile(secretPath)
@@ -3523,7 +3868,8 @@ func migrateConfigLayout(path string) error {
 			return fmt.Errorf("read secrets file before migration: %w", err)
 		}
 		existingSecretFileValues = cloneMap(parsed.values)
-		existingSecrets = cloneMap(parsed.values)
+		existingSecrets = canonicalConfigValuesToRuntime(cloneMap(parsed.values))
+		existingSecrets = migrateLegacyValues(existingSecrets)
 		filterSecretConfig(existingSecrets, "", parsed.lines, secretPath)
 	} else if !errors.Is(secretReadErr, os.ErrNotExist) {
 		return fmt.Errorf("read secrets file before migration: %w", secretReadErr)
@@ -3559,7 +3905,31 @@ func migrateConfigLayout(path string) error {
 		if err != nil {
 			return nil
 		}
-		values := migrateLegacyValues(cloneMap(parsed.values))
+		values := canonicalConfigValuesToRuntime(cloneMap(parsed.values))
+		parsed.lines = canonicalConfigLinesToRuntime(parsed.lines)
+		applyMigrationEncryptionKey(values, existingSecrets)
+		if dnsState.hasCanonical {
+			removeLegacyDNSProviderAliases(values)
+		}
+		if dnsState.conflicts() && (hasLegacyDNSProviderAlias(values)) {
+			if err := migrationBackupWriter(file+".bak", originalData); err != nil {
+				return err
+			}
+			return nil
+		}
+		if legacyDNSProviderConflict(values) {
+			if err := migrationBackupWriter(file+".bak", originalData); err != nil {
+				return err
+			}
+			return nil
+		}
+		if legacyDNSCredentialMigrationError(values) != nil {
+			if err := migrationBackupWriter(file+".bak", originalData); err != nil {
+				return err
+			}
+			return nil
+		}
+		values = migrateLegacyValues(values)
 		if err := importLegacySecurityValues(values); err != nil {
 			return err
 		}
@@ -3567,16 +3937,13 @@ func migrateConfigLayout(path string) error {
 		if len(moved) > 0 {
 			migratedSecrets = mergeValues(migratedSecrets, moved, defaultValues(), "", map[string]sourceInfo{}, nil, file)
 		}
-		if !reflect.DeepEqual(parsed.values, values) {
-			changes = append(changes, fileChange{path: file, data: originalData, values: values})
+		canonicalValues := runtimeConfigValuesToCanonical(values)
+		if !reflect.DeepEqual(parsed.values, canonicalValues) {
+			changes = append(changes, fileChange{path: file, data: originalData, values: canonicalValues})
 		}
 		return nil
 	}
 	if err := process(path); err != nil {
-		return err
-	}
-	dropIns, err := configDropIns(activeDropInDir(filepath.Dir(path)))
-	if err != nil {
 		return err
 	}
 	for _, file := range dropIns {
@@ -3584,28 +3951,80 @@ func migrateConfigLayout(path string) error {
 			return err
 		}
 	}
-	if len(migratedSecrets) > 0 {
+	normalizedSecretFileValues := runtimeConfigValuesToCanonical(canonicalConfigValuesToRuntime(existingSecretFileValues))
+	secretChange := len(migratedSecrets) > 0 || !reflect.DeepEqual(existingSecretFileValues, normalizedSecretFileValues)
+	if secretChange {
 		mergedSecretValues := mergeValues(migratedSecrets, existingSecrets, defaultValues(), "", map[string]sourceInfo{}, nil, secretPath)
-		secrets := cloneMap(existingSecretFileValues)
-		for key, value := range mergedSecretValues {
+		if err := encryptDNSCredentialsForSecrets(mergedSecretValues); err != nil {
+			return fmt.Errorf("encrypt migrated DNS credentials before writing secrets: %w", err)
+		}
+		canonicalMergedSecretValues := runtimeConfigValuesToCanonical(mergedSecretValues)
+		secrets := cloneMap(normalizedSecretFileValues)
+		for key, value := range canonicalMergedSecretValues {
 			setValue(secrets, key, cloneValue(value))
 		}
-		if err := writeConfigPreservingComments(secretPath, secretData, existingSecretFileValues, secrets); err != nil {
+		changes = append([]fileChange{{path: secretPath, data: secretData, values: secrets}}, changes...)
+	}
+	for _, change := range changes {
+		if change.path == secretPath && errors.Is(secretReadErr, os.ErrNotExist) {
+			continue
+		}
+		if err := migrationBackupWriter(change.path+".bak", change.data); err != nil {
 			return err
 		}
 	}
 	for _, change := range changes {
-		if err := writeAtomic(change.path+".bak", change.data, 0600); err != nil {
-			return err
-		}
-		parsed, err := readConfigFile(change.path)
-		if err != nil {
-			return fmt.Errorf("read config file before migration rewrite: %w", err)
+		parsed := parsedFile{values: map[string]any{}, lines: map[string]int{}}
+		if change.path != secretPath || !errors.Is(secretReadErr, os.ErrNotExist) {
+			var err error
+			parsed, err = readConfigFile(change.path)
+			if err != nil {
+				return fmt.Errorf("read config file before migration rewrite: %w", err)
+			}
 		}
 		if err := writeConfigPreservingComments(change.path, change.data, parsed.values, change.values); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+func applyMigrationEncryptionKey(values, secrets map[string]any) {
+	if key, exists := valueAt(secrets, "server.security.encryption_key"); exists {
+		setValue(values, "server.security.encryption_key", cloneValue(key))
+	}
+}
+
+func encryptDNSCredentialsForSecrets(values map[string]any) error {
+	credentials, exists := valueAt(values, "server.ssl.letsencrypt.dns_credentials")
+	if !exists || credentials == nil {
+		return nil
+	}
+	fields, ok := credentials.(map[string]any)
+	if !ok {
+		return errors.New("DNS credentials must be a flat map")
+	}
+	key, err := decodeEncryptionKey(nestedString(values, "server.security.encryption_key"))
+	if err != nil {
+		return errors.New("security encryption key is unavailable")
+	}
+	encrypted := map[string]any{}
+	for name, raw := range fields {
+		value, ok := raw.(string)
+		if !ok {
+			return errors.New("DNS credential values must be strings")
+		}
+		if value == "" || strings.HasPrefix(value, "enc:v1:") {
+			encrypted[name] = value
+			continue
+		}
+		ciphertext, err := encryptCredential(key, value)
+		if err != nil {
+			return errors.New("DNS credential encryption failed")
+		}
+		encrypted[name] = "enc:v1:" + ciphertext
+	}
+	setValue(values, "server.ssl.letsencrypt.dns_credentials", encrypted)
 	return nil
 }
 
@@ -3776,14 +4195,14 @@ func configYAMLValueNode(root *yaml.Node, dotted string) *yaml.Node {
 
 func legacyCommentTarget(path string) string {
 	exact := map[string]string{
-		"server.logging.access_format":                 "server.logs.access.format",
-		"server.logging.level":                         "server.logs.level",
+		"server.logging.access_format":                 "log.access.type",
+		"server.logging.level":                         "log.level",
 		"server.web.cookie_consent.message":            "server.privacy.consent.message",
 		"server.web.cookie_consent.policy_url":         "server.privacy.consent.policy.url",
 		"server.security_headers.hsts":                 "web.hsts.enabled",
 		"server.security_headers.hsts_max_age":         "web.hsts.max_age_seconds",
 		"server.security_headers.hsts_max_age_seconds": "web.hsts.max_age_seconds",
-		"server.logging":                               "server.logs",
+		"server.logging":                               "log",
 		"server.schedule":                              "server.scheduler.tasks",
 		"server.web":                                   "web",
 		"server.security_headers":                      "web.headers",
@@ -3817,7 +4236,7 @@ func legacyCommentTarget(path string) string {
 		return target
 	}
 	prefixes := [][2]string{
-		{"server.logging.", "server.logs."},
+		{"server.logging.", "log."},
 		{"server.schedule.", "server.scheduler.tasks."},
 		{"server.web.", "web."},
 		{"server.security.hsts.", "web.hsts."},
@@ -3849,6 +4268,30 @@ func legacyCommentTarget(path string) string {
 			}
 			return pair[1] + suffix
 		}
+	}
+	legacy := map[string]any{}
+	setValue(legacy, path, true)
+	canonical := runtimeConfigValuesToCanonical(canonicalConfigValuesToRuntime(legacy))
+	var target string
+	var find func(map[string]any, string)
+	find = func(values map[string]any, prefix string) {
+		for key, value := range values {
+			candidate := key
+			if prefix != "" {
+				candidate = prefix + "." + key
+			}
+			if value == true {
+				target = candidate
+				return
+			}
+			if nested, ok := value.(map[string]any); ok {
+				find(nested, candidate)
+			}
+		}
+	}
+	find(canonical, "")
+	if target != path {
+		return target
 	}
 	return ""
 }
@@ -3954,16 +4397,16 @@ func extractSecretValues(values map[string]any, prefix string) map[string]any {
 }
 
 func isSecretPath(path string, value any) bool {
-	for _, key := range []string{"server.token", "server.security.encryption_key", "server.security.encryption_key_version", "server.notifications.email.smtp.password", "server.cache.password", "server.database.token", "server.pages.contact.captcha_secret_key", "server.ssl.letsencrypt.dns_credentials", "server.metrics.auth.tokens.prometheus", "server.metrics.auth.tokens.grafana", "server.metrics.auth.tokens.loki", "server.logs.remote.loki.auth.bearer_token", "server.logs.remote.loki.auth.username", "server.logs.remote.loki.auth.password", "data.cve.api_key", "server.backup.encryption_password"} {
+	for _, key := range []string{"server.token", "security.encryption_key", "security.encryption_key_version", "security.webhook_secret", "notify.email.smtp_password", "cache.password", "db.password", "db.token", "page.contact.captcha_secret_key", "ssl.letsencrypt.dns_credentials", "metrics.prometheus.token", "metrics.grafana.token", "metrics.loki.token.pull", "metrics.loki.token.push", "metrics.loki.username", "metrics.loki.password", "data.cve.api_key", "backup.encryption.password", "server.security.encryption_key", "server.security.encryption_key_version", "server.security.webhook_secret", "server.notifications.email.smtp.password", "server.cache.password", "server.database.password", "server.database.token", "server.pages.contact.captcha_secret_key", "server.ssl.letsencrypt.dns_credentials", "server.metrics.auth.tokens.prometheus", "server.metrics.auth.tokens.grafana", "server.metrics.auth.tokens.loki", "server.logs.remote.loki.auth.bearer_token", "server.logs.remote.loki.auth.username", "server.logs.remote.loki.auth.password", "server.backup.encryption_password"} {
 		if path == key || strings.HasPrefix(path, key+".") {
 			return true
 		}
 	}
-	if path == "server.database.url" || path == "server.cache.url" {
+	if path == "server.database.url" || path == "server.cache.url" || path == "db.url" || path == "cache.url" {
 		text, _ := value.(string)
 		return strings.Contains(text, "${") || hasURLCredential(text)
 	}
-	return strings.HasPrefix(path, "server.metrics.auth.tokens.") || (strings.Contains(path, ".webhooks.") && !strings.HasSuffix(path, ".webhooks"))
+	return strings.HasPrefix(path, "server.metrics.auth.tokens.") || strings.HasPrefix(path, "metrics.") && strings.HasSuffix(path, ".token") || (strings.Contains(path, ".webhooks.") && !strings.HasSuffix(path, ".webhooks")) || strings.Contains(path, ".webhooks_") || strings.HasSuffix(path, "_webhooks_secret")
 }
 
 func hasURLCredential(value string) bool {
@@ -4226,7 +4669,7 @@ func defaultValues() map[string]any {
 }
 
 func webhookDefaults() map[string]any {
-	return map[string]any{"telegram": "", "discord": "", "slack": "", "generic": ""}
+	return map[string]any{"telegram": "", "discord": "", "slack": "", "generic": "", "telegram_secret": "", "discord_secret": "", "slack_secret": "", "generic_secret": ""}
 }
 
 func defaultServerYAML() string {

@@ -288,6 +288,13 @@
     "requests_24h": "Requêtes des dernières 24 heures",
     "active_connections": "Requêtes actives",
     "degraded": "Service dégradé ; une dépendance est indisponible.",
+    "degraded_reasons_title": "Motifs de l’état dégradé",
+    "degraded_reasons": {
+      "server_token_invalid": "Le jeton opérateur est invalide.",
+      "secrets_unreadable": "Le fichier des secrets n’a pas pu être lu.",
+      "config_conflict": "Des clés de configuration anciennes et contradictoires ont été trouvées.",
+      "config_migration_failed": "Une ancienne valeur de configuration n’a pas pu être migrée."
+    },
     "state_healthy": "en bon état",
     "state_degraded": "dégradé",
     "state_unhealthy": "indisponible ; une dépendance critique est inaccessible",

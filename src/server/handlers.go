@@ -219,6 +219,14 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	cfg := s.currentConfig()
+	degradedReasons := append([]string(nil), cfg.DegradedReasons...)
+	if len(degradedReasons) > 0 && status == "healthy" {
+		status = "degraded"
+	}
+	if status != "degraded" {
+		degradedReasons = nil
+	}
 	values := s.currentConfig().Values
 	projectName := configStringAt(values, "server", "branding", "title")
 	if projectName == "" || projectName == "{project_name}" {
@@ -237,15 +245,16 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			Tagline:     configStringAt(values, "server", "branding", "tagline"),
 			Description: configStringAt(values, "server", "branding", "description"),
 		},
-		Status:    status,
-		Version:   s.version,
-		GoVersion: runtime.Version(),
-		Build:     buildInfo{Commit: s.commit, Date: s.buildDate},
-		Uptime:    formatHealthUptime(s.startedAt, now),
-		Mode:      selectedMode,
-		Timestamp: now,
-		Features:  orderedHealthFeatures(features),
-		Checks:    newOrderedHealthChecks(checks, checkOrder),
+		Status:          status,
+		DegradedReasons: degradedReasons,
+		Version:         s.version,
+		GoVersion:       runtime.Version(),
+		Build:           buildInfo{Commit: s.commit, Date: s.buildDate},
+		Uptime:          formatHealthUptime(s.startedAt, now),
+		Mode:            selectedMode,
+		Timestamp:       now,
+		Features:        orderedHealthFeatures(features),
+		Checks:          newOrderedHealthChecks(checks, checkOrder),
 		Stats: statsInfo{
 			RequestsTotal:     requestTotal,
 			Requests24h:       requests24h,
@@ -267,6 +276,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		data["HideConfirmDialog"] = true
 		data["Version"], data["TimezoneCount"] = s.version, s.tzService.Count()
 		data["HealthStatus"], data["DatabaseStatus"] = status, databaseStatus
+		data["HealthDegradedReasons"] = degradedReasons
 		data["Health"] = response
 		data["HealthBuildDate"] = formatHealthTimestamp(response.Build.Date, requestLanguage(r))
 		data["HealthTimestamp"] = formatHealthTimestamp(now.Format(time.RFC3339), requestLanguage(r))
@@ -320,6 +330,9 @@ func formatHealthFrontendText(response healthResponse, language string) string {
 	}
 	fmt.Fprintln(&output)
 	fmt.Fprintf(&output, "%s: %s\n", i18n.Translate(language, "health.status"), healthFrontendStatus(response.Status, language))
+	if len(response.DegradedReasons) > 0 {
+		fmt.Fprintf(&output, "degraded_reasons: %s\n", strings.Join(response.DegradedReasons, ", "))
+	}
 	fmt.Fprintf(&output, "%s: %s\n", i18n.Translate(language, "health.version"), response.Version)
 	build := response.Build.Commit
 	if response.Build.Date != "" {

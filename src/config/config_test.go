@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"encoding/base64"
 	"log"
 	"os"
 	"path/filepath"
@@ -79,6 +80,647 @@ func TestSMTPFromEnvironmentOverridesCanonicalFields(t *testing.T) {
 	}
 }
 
+func TestLoadCanonicalTopLevelConfiguration(t *testing.T) {
+	resetGlobalState(t)
+	for _, name := range []string{"DATABASE_URL", "DB_TYPE", "DATABASE_DRIVER", "CACHE_URL", "CACHE_TYPE"} {
+		t.Setenv(name, "")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.yml")
+	content := `server:
+  database:
+    driver: mysql
+db:
+  driver: postgres
+cache:
+  type: redis
+log:
+  level: warn
+  access:
+    type: json
+notify:
+  email:
+    smtp_host: mail.example.test
+    from_name: Timezones
+contact:
+  admin:
+    webhooks_telegram: https://hooks.example.test/telegram
+    webhooks_telegram_secret: hook-secret
+proxy:
+  client_ip_header: auto
+limit:
+  read:
+    requests: 42
+scheduler:
+  backup_daily:
+    enabled: false
+update:
+  branch: beta
+`
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatalf("write canonical config: %v", err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() canonical config: %v", err)
+	}
+	for _, test := range []struct {
+		path string
+		want string
+	}{
+		{"server.database.driver", "postgres"},
+		{"server.cache.type", "redis"},
+		{"server.logs.level", "warn"},
+		{"server.logs.access.format", "json"},
+		{"server.notifications.email.smtp.host", "mail.example.test"},
+		{"server.notifications.email.from.name", "Timezones"},
+		{"server.contact.admin.webhooks.telegram", "https://hooks.example.test/telegram"},
+		{"server.contact.admin.webhooks.telegram_secret", "hook-secret"},
+		{"server.trusted_proxies.client_ip_header", "auto"},
+	} {
+		if got := nestedString(cfg.Values, test.path); got != test.want {
+			t.Errorf("%s = %q, want %q", test.path, got, test.want)
+		}
+	}
+	if got, _ := valueAt(cfg.Values, "server.rate_limit.read.requests"); got != 42 {
+		t.Errorf("server.rate_limit.read.requests = %v, want 42", got)
+	}
+	if got, _ := valueAt(cfg.Values, "server.scheduler.tasks.backup_daily.enabled"); got != false {
+		t.Errorf("server.scheduler.tasks.backup_daily.enabled = %v, want false", got)
+	}
+	if got := nestedString(cfg.Values, "server.update.branch"); got != "beta" {
+		t.Errorf("server.update.branch = %q, want beta", got)
+	}
+	if roundTrip := runtimeConfigValuesToCanonical(cfg.Values); nestedString(roundTrip, "update.branch") != "beta" {
+		t.Errorf("canonical update.branch round trip = %q, want beta", nestedString(roundTrip, "update.branch"))
+	}
+}
+
+func TestCanonicalConfigAdapterMapsMetricsAndSecretPaths(t *testing.T) {
+	canonical := map[string]any{
+		"server": map[string]any{"pid": false, "database": map[string]any{"driver": "mysql"}},
+		"db":     map[string]any{"driver": "postgres"},
+		"metrics": map[string]any{
+			"prometheus": map[string]any{"token": "prometheus-token"},
+			"loki": map[string]any{
+				"url":      "https://logs.example.test/loki/api/v1/push",
+				"token":    map[string]any{"push": "push-token", "pull": "pull-token"},
+				"username": "loki-user", "password": "loki-password",
+			},
+		},
+		"backup":  map[string]any{"encryption": map[string]any{"password": "backup-password"}},
+		"restore": map[string]any{"max_files": 123},
+		"notify":  map[string]any{"email": map[string]any{"smtp_password": "mail-password", "from_name": "Timezones"}},
+		"contact": map[string]any{"admin": map[string]any{"webhooks_telegram": "https://hooks.example.test/telegram", "webhooks_telegram_secret": "hook-secret"}},
+	}
+	runtimeValues := canonicalConfigValuesToRuntime(canonical)
+	for _, test := range []struct {
+		path string
+		want any
+	}{
+		{"server.pidfile", false},
+		{"server.database.driver", "postgres"},
+		{"server.metrics.auth.tokens.prometheus", "prometheus-token"},
+		{"server.metrics.auth.tokens.loki", "pull-token"},
+		{"server.logs.remote.loki.auth.bearer_token", "push-token"},
+		{"server.logs.remote.loki.auth.username", "loki-user"},
+		{"server.logs.remote.loki.auth.password", "loki-password"},
+		{"server.backup.encryption_password", "backup-password"},
+		{"server.restore.max_files", 123},
+		{"server.notifications.email.smtp.password", "mail-password"},
+		{"server.notifications.email.from.name", "Timezones"},
+		{"server.contact.admin.webhooks.telegram", "https://hooks.example.test/telegram"},
+		{"server.contact.admin.webhooks.telegram_secret", "hook-secret"},
+	} {
+		if got, _ := valueAt(runtimeValues, test.path); !reflect.DeepEqual(got, test.want) {
+			t.Errorf("runtime %s = %#v, want %#v", test.path, got, test.want)
+		}
+	}
+	roundTrip := runtimeConfigValuesToCanonical(runtimeValues)
+	for _, test := range []struct {
+		path string
+		want any
+	}{
+		{"server.pid", false},
+		{"metrics.prometheus.token", "prometheus-token"},
+		{"metrics.loki.token.push", "push-token"},
+		{"metrics.loki.token.pull", "pull-token"},
+		{"metrics.loki.username", "loki-user"},
+		{"metrics.loki.password", "loki-password"},
+		{"backup.encryption.password", "backup-password"},
+		{"restore.max_files", 123},
+		{"notify.email.smtp_password", "mail-password"},
+		{"notify.email.from_name", "Timezones"},
+	} {
+		if got, _ := valueAt(roundTrip, test.path); !reflect.DeepEqual(got, test.want) {
+			t.Errorf("canonical %s = %#v, want %#v", test.path, got, test.want)
+		}
+	}
+}
+
+func TestCanonicalConfigMigrationPreservesCanonicalWinnerAndSecrets(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "server.yml")
+	original := []byte("# keep this comment\nserver:\n  database:\n    driver: mysql\n  token: old-token\ndb:\n  driver: postgres\nnotify:\n  email:\n    smtp_password: canonical-mail-secret\n")
+	if err := os.WriteFile(configPath, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	secretPath := filepath.Join(dir, "secrets.yml")
+	if err := os.WriteFile(secretPath, []byte("db:\n  token: existing-db-token\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateConfigLayout(configPath); err != nil {
+		t.Fatalf("migrateConfigLayout() error: %v", err)
+	}
+	backup, err := os.ReadFile(configPath + ".bak")
+	if err != nil || !reflect.DeepEqual(backup, original) {
+		t.Fatalf("server backup = %q, %v; want original bytes", backup, err)
+	}
+	secretBackup, err := os.ReadFile(secretPath + ".bak")
+	if err != nil || string(secretBackup) != "db:\n  token: existing-db-token\n" {
+		t.Fatalf("secrets backup = %q, %v", secretBackup, err)
+	}
+	config, err := readConfigFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := nestedString(config.values, "db.driver"); got != "postgres" {
+		t.Errorf("canonical db.driver = %q, want postgres", got)
+	}
+	if _, exists := valueAt(config.values, "server.database.driver"); exists {
+		t.Error("legacy database driver remained after canonical value won")
+	}
+	secrets, err := readConfigFile(secretPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := nestedString(secrets.values, "server.token"); got != "old-token" {
+		t.Errorf("migrated server token = %q, want old-token", got)
+	}
+	if got := nestedString(secrets.values, "notify.email.smtp_password"); got != "canonical-mail-secret" {
+		t.Errorf("migrated SMTP password = %q", got)
+	}
+	if got := nestedString(secrets.values, "db.token"); got != "existing-db-token" {
+		t.Errorf("existing db token = %q, want existing-db-token", got)
+	}
+}
+
+func TestDiagnosticSettingsUseCanonicalPaths(t *testing.T) {
+	cfg := configFromValues(map[string]any{
+		"server": map[string]any{
+			"database": map[string]any{"driver": "postgres", "token": "sensitive"},
+			"logs":     map[string]any{"level": "warn"},
+		},
+	}, nil, map[string]sourceInfo{
+		"server.database.driver": {file: "server.yml", line: 4},
+		"server.database.token":  {file: "secrets.yml", line: 2},
+	})
+	diagnostics := cfg.DiagnosticSettings()
+	if got := diagnostics["db.driver"].Value; got != "postgres" {
+		t.Errorf("canonical db.driver diagnostic = %#v", got)
+	}
+	if got := diagnostics["db.driver"].Source; got.Layer != "file" || got.Name != "server.yml" || got.Line != 4 {
+		t.Errorf("canonical db.driver source = %#v", got)
+	}
+	if got := diagnostics["db.token"].Value; got != "********" {
+		t.Errorf("canonical db.token diagnostic exposed value: %#v", got)
+	}
+}
+
+func TestLegacyConfigurationFallbackWhenBackupIsReadOnly(t *testing.T) {
+	resetGlobalState(t)
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "server.yml")
+	original := []byte("server:\n  database:\n    driver: mysql\n")
+	if err := os.WriteFile(configPath, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	previousWriter := migrationBackupWriter
+	migrationBackupWriter = func(string, []byte) error { return os.ErrPermission }
+	t.Cleanup(func() { migrationBackupWriter = previousWriter })
+	var logs bytes.Buffer
+	previousOutput := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previousOutput) })
+	cfg, err := Load(configPath)
+	if err != nil {
+		t.Fatalf("Load() with read-only migration target: %v", err)
+	}
+	if got := nestedString(cfg.Values, "server.database.driver"); got != "mysql" {
+		t.Errorf("legacy fallback driver = %q, want mysql", got)
+	}
+	if count := strings.Count(logs.String(), "configuration migration skipped:"); count != 1 {
+		t.Errorf("migration warning count = %d, want 1; log: %s", count, logs.String())
+	}
+	if data, err := os.ReadFile(configPath); err != nil || !reflect.DeepEqual(data, original) {
+		t.Errorf("read-only source changed: data=%q err=%v", data, err)
+	}
+}
+
+func TestDNSProviderAliasConflictDegradesConfigAndPreservesSource(t *testing.T) {
+	resetGlobalState(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.yml")
+	original := []byte("server:\n  ssl:\n    dns01:\n      provider: provider-a\n    letsencrypt:\n      provider: provider-b\n")
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() conflicting DNS aliases: %v", err)
+	}
+	if !reflect.DeepEqual(cfg.DegradedReasons, []string{"config_conflict"}) {
+		t.Errorf("degraded reasons = %#v, want config_conflict", cfg.DegradedReasons)
+	}
+	if got := nestedString(cfg.Values, "server.ssl.letsencrypt.dns_provider"); got != "" {
+		t.Errorf("conflicting aliases produced canonical provider %q", got)
+	}
+	if data, err := os.ReadFile(path); err != nil || !reflect.DeepEqual(data, original) {
+		t.Errorf("conflicting source changed: data=%q err=%v", data, err)
+	}
+}
+
+func TestDNSProviderAliasesSplitAcrossFilesConflict(t *testing.T) {
+	resetGlobalState(t)
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "server.yml")
+	dropDir := filepath.Join(dir, "server.d")
+	if err := os.Mkdir(dropDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	base := []byte("server:\n  ssl:\n    dns01:\n      provider: provider-a\n")
+	dropIn := []byte("server:\n  ssl:\n    letsencrypt:\n      provider: provider-b\n")
+	if err := os.WriteFile(configPath, base, 0600); err != nil {
+		t.Fatal(err)
+	}
+	dropPath := filepath.Join(dropDir, "override.yml")
+	if err := os.WriteFile(dropPath, dropIn, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(configPath)
+	if err != nil {
+		t.Fatalf("Load() with split DNS aliases: %v", err)
+	}
+	if !reflect.DeepEqual(cfg.DegradedReasons, []string{"config_conflict"}) {
+		t.Errorf("degraded reasons = %#v, want config_conflict", cfg.DegradedReasons)
+	}
+	if got := nestedString(cfg.Values, "server.ssl.letsencrypt.dns_provider"); got != "" {
+		t.Errorf("conflicting aliases produced canonical provider %q", got)
+	}
+	if got := nestedString(cfg.Values, "server.ssl.dns01.provider"); got != "provider-a" {
+		t.Errorf("base alias = %q, want provider-a", got)
+	}
+	if got := nestedString(cfg.Values, "server.ssl.letsencrypt.provider"); got != "provider-b" {
+		t.Errorf("drop-in alias = %q, want provider-b", got)
+	}
+	for path, want := range map[string][]byte{configPath: base, configPath + ".bak": base, dropPath: dropIn, dropPath + ".bak": dropIn} {
+		data, err := os.ReadFile(path)
+		if err != nil || !reflect.DeepEqual(data, want) {
+			t.Errorf("preserved DNS alias file %s = %q, %v", path, data, err)
+		}
+	}
+}
+
+func TestEqualDNSProviderAliasesSplitAcrossFilesMigrate(t *testing.T) {
+	resetGlobalState(t)
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "server.yml")
+	dropDir := filepath.Join(dir, "server.d")
+	if err := os.Mkdir(dropDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	base := []byte("server:\n  ssl:\n    dns01:\n      provider: cloudflare\n")
+	dropPath := filepath.Join(dropDir, "override.yml")
+	dropIn := []byte("server:\n  ssl:\n    letsencrypt:\n      provider: cloudflare\n")
+	if err := os.WriteFile(configPath, base, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dropPath, dropIn, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(configPath)
+	if err != nil {
+		t.Fatalf("Load() with equal split DNS aliases: %v", err)
+	}
+	if len(cfg.DegradedReasons) != 0 {
+		t.Errorf("degraded reasons = %#v, want none", cfg.DegradedReasons)
+	}
+	if got := nestedString(cfg.Values, "server.ssl.letsencrypt.dns_provider"); got != "cloudflare" {
+		t.Errorf("migrated DNS provider = %q, want cloudflare", got)
+	}
+	for _, path := range []string{configPath, dropPath} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "provider:") && !strings.Contains(string(data), "dns_provider:") {
+			t.Errorf("provider alias remains in %s: %s", path, data)
+		}
+	}
+}
+
+func TestCanonicalDNSProviderWinsOverLegacyDropInAlias(t *testing.T) {
+	resetGlobalState(t)
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "server.yml")
+	dropDir := filepath.Join(dir, "server.d")
+	if err := os.Mkdir(dropDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte("ssl:\n  letsencrypt:\n    dns_provider: canonical-provider\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dropPath := filepath.Join(dropDir, "override.yml")
+	if err := os.WriteFile(dropPath, []byte("server:\n  ssl:\n    letsencrypt:\n      provider: legacy-provider\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(configPath)
+	if err != nil {
+		t.Fatalf("Load() with canonical DNS provider and legacy alias: %v", err)
+	}
+	if got := nestedString(cfg.Values, "server.ssl.letsencrypt.dns_provider"); got != "canonical-provider" {
+		t.Errorf("DNS provider = %q, want canonical-provider", got)
+	}
+	if len(cfg.DegradedReasons) != 0 {
+		t.Errorf("degraded reasons = %#v, want none", cfg.DegradedReasons)
+	}
+	data, err := os.ReadFile(dropPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "provider: legacy-provider") {
+		t.Errorf("legacy provider alias was not removed: %s", data)
+	}
+}
+
+func TestLegacyEncryptedDNSCredentialsMigration(t *testing.T) {
+	key := bytes.Repeat([]byte{17}, 32)
+	keyText := base64.RawStdEncoding.EncodeToString(key)
+	ciphertext, err := encryptCredential(key, `{"DNS_API_TOKEN":"legacy-token","DNS_ZONE":"example.test"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]any{}
+	setValue(values, "server.security.encryption_key", keyText)
+	setValue(values, "server.ssl.letsencrypt.dns_provider", "cloudflare")
+	setValue(values, "server.ssl.letsencrypt.credentials_encrypted", "enc:v1:"+ciphertext)
+	if err := migrateLegacyDNSCredentials(values); err != nil {
+		t.Fatalf("migrateLegacyDNSCredentials() error: %v", err)
+	}
+	if got := nestedString(values, "server.ssl.letsencrypt.dns_credentials.DNS_API_TOKEN"); got != "legacy-token" {
+		t.Errorf("migrated DNS token = %q", got)
+	}
+	if got := nestedString(values, "server.ssl.letsencrypt.dns_credentials.DNS_ZONE"); got != "example.test" {
+		t.Errorf("migrated DNS zone = %q", got)
+	}
+	if _, exists := valueAt(values, "server.ssl.letsencrypt.credentials_encrypted"); exists {
+		t.Error("encrypted legacy DNS value remained after success")
+	}
+}
+
+func TestLegacyEncryptedDNSCredentialFailuresPreserveValues(t *testing.T) {
+	key := bytes.Repeat([]byte{23}, 32)
+	keyText := base64.RawStdEncoding.EncodeToString(key)
+	validJSON, err := encryptCredential(key, `{"DNS_TOKEN":"value"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badJSON, err := encryptCredential(key, `{"DNS_TOKEN":`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKey := bytes.Repeat([]byte{24}, 32)
+	wrongKeyCipher, err := encryptCredential(otherKey, `{"DNS_TOKEN":"value"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name      string
+		provider  string
+		cipher    string
+		collision bool
+	}{
+		{name: "provider missing", cipher: "enc:v1:" + validJSON},
+		{name: "provider invalid", provider: "../cloudflare", cipher: "enc:v1:" + validJSON},
+		{name: "decryption failed", provider: "cloudflare", cipher: "enc:v1:" + wrongKeyCipher},
+		{name: "invalid JSON", provider: "cloudflare", cipher: "enc:v1:" + badJSON},
+		{name: "credential collision", provider: "cloudflare", cipher: "enc:v1:" + validJSON, collision: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			values := map[string]any{}
+			setValue(values, "server.security.encryption_key", keyText)
+			if test.provider != "" {
+				setValue(values, "server.ssl.letsencrypt.dns_provider", test.provider)
+			}
+			setValue(values, "server.ssl.letsencrypt.credentials_encrypted", test.cipher)
+			if test.collision {
+				setValue(values, "server.ssl.letsencrypt.dns_credentials.DNS_TOKEN", "canonical")
+			}
+			before := cloneMap(values)
+			if err := migrateLegacyDNSCredentials(values); err == nil {
+				t.Fatal("migrateLegacyDNSCredentials() unexpectedly succeeded")
+			}
+			if !reflect.DeepEqual(values, before) {
+				t.Errorf("failed migration changed values: got %#v, want %#v", values, before)
+			}
+		})
+	}
+}
+
+func TestLegacyEncryptedDNSMigrationKeepsCanonicalProvider(t *testing.T) {
+	key := bytes.Repeat([]byte{31}, 32)
+	keyText := base64.RawStdEncoding.EncodeToString(key)
+	ciphertext, err := encryptCredential(key, `{"DNS_TOKEN":"legacy"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]any{}
+	setValue(values, "server.security.encryption_key", keyText)
+	setValue(values, "server.ssl.letsencrypt.dns_provider", "canonical-provider")
+	setValue(values, "server.ssl.dns01.provider", "legacy-provider")
+	setValue(values, "server.ssl.dns01.credentials_encrypted", "enc:v1:"+ciphertext)
+	migrated := migrateLegacyValues(values)
+	if got := nestedString(migrated, "server.ssl.letsencrypt.dns_provider"); got != "canonical-provider" {
+		t.Errorf("DNS provider = %q, want canonical-provider", got)
+	}
+	if got := nestedString(migrated, "server.ssl.letsencrypt.dns_credentials.DNS_TOKEN"); got != "legacy" {
+		t.Errorf("DNS credential = %q, want legacy", got)
+	}
+}
+
+func TestFailedLegacyDNSCredentialMigrationPreservesBackupAndDegradesConfig(t *testing.T) {
+	resetGlobalState(t)
+	key := bytes.Repeat([]byte{41}, 32)
+	ciphertext, err := encryptCredential(key, `{"DNS_TOKEN":"legacy"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.yml")
+	original := []byte("security:\n  encryption_key: " + base64.RawStdEncoding.EncodeToString(key) + "\nssl:\n  letsencrypt:\n    credentials_encrypted: enc:v1:" + ciphertext + "\n")
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() with invalid legacy DNS migration: %v", err)
+	}
+	if !reflect.DeepEqual(cfg.DegradedReasons, []string{"config_migration_failed"}) {
+		t.Errorf("degraded reasons = %#v, want config_migration_failed", cfg.DegradedReasons)
+	}
+	for _, backupPath := range []string{path, path + ".bak"} {
+		data, err := os.ReadFile(backupPath)
+		if err != nil || !reflect.DeepEqual(data, original) {
+			t.Errorf("preserved file %s = %q, %v; want original bytes", backupPath, data, err)
+		}
+	}
+}
+
+func TestSharedWebhookSecretWithoutDeclaredReceiverIsRemovedAndMasked(t *testing.T) {
+	resetGlobalState(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.yml")
+	original := []byte("server:\n  security:\n    webhook_secret: obsolete-secret-value\n")
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() obsolete shared webhook secret: %v", err)
+	}
+	if _, exists := valueAt(cfg.Values, "server.security.webhook_secret"); exists {
+		t.Error("obsolete shared webhook secret remained in runtime configuration")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "webhook_secret") || strings.Contains(string(data), "obsolete-secret-value") {
+		t.Errorf("obsolete webhook secret remained in source: %s", data)
+	}
+	backup, err := os.ReadFile(path + ".bak")
+	if err != nil || !reflect.DeepEqual(backup, original) {
+		t.Errorf("webhook secret backup = %q, %v", backup, err)
+	}
+	diagnostic := configFromValues(map[string]any{"server": map[string]any{"security": map[string]any{"webhook_secret": "obsolete-secret-value"}}}, nil)
+	if got := diagnostic.DiagnosticSettings()["security.webhook_secret"].Value; got != "********" {
+		t.Errorf("webhook secret diagnostic = %#v, want masked", got)
+	}
+}
+
+func TestLegacyDNSMigrationWritesOnlyEncryptedSecretsAndReloadsRuntimeValue(t *testing.T) {
+	resetGlobalState(t)
+	key := bytes.Repeat([]byte{51}, 32)
+	keyText := base64.RawStdEncoding.EncodeToString(key)
+	ciphertext, err := encryptCredential(key, `{"DNS_API_TOKEN":"never-write-this-plaintext"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.yml")
+	original := []byte("server:\n  ssl:\n    letsencrypt:\n      provider: cloudflare\n      credentials_encrypted: enc:v1:" + ciphertext + "\n")
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	secretPath := filepath.Join(dir, "secrets.yml")
+	if err := os.WriteFile(secretPath, []byte("security:\n  encryption_key: "+keyText+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() legacy DNS credentials: %v", err)
+	}
+	if got := nestedString(cfg.Values, "server.ssl.letsencrypt.dns_credentials.DNS_API_TOKEN"); got != "never-write-this-plaintext" {
+		t.Errorf("runtime DNS credential = %q", got)
+	}
+	secretData, err := os.ReadFile(secretPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(secretData), "never-write-this-plaintext") || !strings.Contains(string(secretData), "enc:v1:") {
+		t.Errorf("secrets.yml contains plaintext or lacks ciphertext: %s", secretData)
+	}
+	secretFile, err := readConfigFile(secretPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := nestedString(secretFile.values, "ssl.letsencrypt.dns_credentials.DNS_API_TOKEN")
+	if !strings.HasPrefix(stored, "enc:v1:") {
+		t.Errorf("stored DNS credential = %q, want enc:v1 ciphertext", stored)
+	}
+	if strings.Contains(string(secretData), "credentials_encrypted:") {
+		t.Errorf("whole-object encrypted legacy value remained in secrets.yml: %s", secretData)
+	}
+}
+
+func TestLoadReportsInvalidTokenAndUnreadableSecrets(t *testing.T) {
+	resetGlobalState(t)
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(configPath, []byte("server:\n  token: malformed-token\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	secretPath := filepath.Join(dir, "secrets.yml")
+	malformed := []byte("not: [valid: yaml\n")
+	if err := os.WriteFile(secretPath, malformed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(configPath)
+	if err != nil {
+		t.Fatalf("Load() with invalid token and secrets: %v", err)
+	}
+	if !reflect.DeepEqual(cfg.DegradedReasons, []string{"secrets_unreadable", "server_token_invalid"}) {
+		t.Errorf("degraded reasons = %#v, want invalid token and unreadable secrets once each", cfg.DegradedReasons)
+	}
+	if got := nestedString(cfg.Values, "server.token"); got != "malformed-token" {
+		t.Errorf("invalid token = %q, want preserved malformed token", got)
+	}
+	if data, err := os.ReadFile(secretPath); err != nil || !bytes.Equal(data, malformed) {
+		t.Errorf("unparseable secrets were changed: %q, %v", data, err)
+	}
+}
+
+func TestLegacyDNSMigrationRejectsSplitLayerCanonicalCollision(t *testing.T) {
+	resetGlobalState(t)
+	key := bytes.Repeat([]byte{63}, 32)
+	ciphertext, err := encryptCredential(key, `{"DNS_TOKEN":"legacy-value"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "server.yml")
+	original := []byte("server:\n  ssl:\n    letsencrypt:\n      provider: cloudflare\n      credentials_encrypted: enc:v1:" + ciphertext + "\n")
+	if err := os.WriteFile(configPath, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	secretPath := filepath.Join(dir, "secrets.yml")
+	secrets := "security:\n  encryption_key: " + base64.RawStdEncoding.EncodeToString(key) + "\nssl:\n  letsencrypt:\n    dns_credentials:\n      DNS_TOKEN: canonical-value\n"
+	if err := os.WriteFile(secretPath, []byte(secrets), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(configPath)
+	if err != nil {
+		t.Fatalf("Load() with split DNS credential collision: %v", err)
+	}
+	if !reflect.DeepEqual(cfg.DegradedReasons, []string{"config_migration_failed"}) {
+		t.Errorf("degraded reasons = %#v, want config_migration_failed", cfg.DegradedReasons)
+	}
+	if got := nestedString(cfg.Values, "server.ssl.letsencrypt.dns_credentials.DNS_TOKEN"); got != "canonical-value" {
+		t.Errorf("canonical DNS credential = %q, want canonical-value", got)
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte("credentials_encrypted:")) {
+		t.Errorf("conflicting legacy DNS source was migrated: %s", data)
+	}
+	backup, err := os.ReadFile(configPath + ".bak")
+	if err != nil || !bytes.Equal(backup, original) {
+		t.Errorf("conflicting legacy DNS backup = %q, %v", backup, err)
+	}
+}
+
 // TestLoad covers: file doesn't exist (creates default + returns it), file
 // exists with partial YAML (merges over defaults), and malformed YAML
 // (is ignored so startup continues).
@@ -102,7 +744,7 @@ func TestLoad(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read generated config: %v", err)
 		}
-		if !strings.Contains(string(generated), "output:\n  color: true\n  emoji: true") {
+		if !strings.Contains(string(generated), "output:\n    color: true\n    emoji: true") {
 			t.Errorf("generated config does not document terminal output defaults: %s", generated)
 		}
 	})
@@ -423,7 +1065,7 @@ func TestRuntimeOverrideAndDiagnosticSettingsMaskSecrets(t *testing.T) {
 	if got := settings["server.mode"].Source; got.Layer != "flag" || got.Name != "--mode" {
 		t.Errorf("mode source = %#v, want --mode flag", got)
 	}
-	for _, key := range []string{"server.token", "server.database.url"} {
+	for _, key := range []string{"server.token", "db.url"} {
 		if got := settings[key].Value; got != "********" {
 			t.Errorf("diagnostic value %s = %#v, want masked", key, got)
 		}

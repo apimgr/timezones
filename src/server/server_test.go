@@ -709,6 +709,33 @@ func TestHandleHealthRoutes(t *testing.T) {
 	}
 }
 
+func TestHealthReportsConfigurationConflictReason(t *testing.T) {
+	s := newHealthyTestServer(t)
+	cfg := s.currentConfig()
+	cfg.DegradedReasons = []string{"config_conflict"}
+	s.SetConfig(cfg)
+	recorder := httptest.NewRecorder()
+	serveTestRequest(s, recorder, httptest.NewRequest(http.MethodGet, "/api/v1/server/healthz", nil))
+	var response map[string]any
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode health response: %v", err)
+	}
+	if response["status"] != "degraded" {
+		t.Errorf("health status = %#v, want degraded", response["status"])
+	}
+	reasons, ok := response["degraded_reasons"].([]any)
+	if !ok || !reflect.DeepEqual(reasons, []any{"config_conflict"}) {
+		t.Errorf("degraded reasons = %#v", response["degraded_reasons"])
+	}
+	textRecorder := httptest.NewRecorder()
+	textRequest := httptest.NewRequest(http.MethodGet, "/api/v1/server/healthz.txt", nil)
+	textRequest.Header.Set("Accept", "text/plain")
+	serveTestRequest(s, textRecorder, textRequest)
+	if !strings.Contains(textRecorder.Body.String(), "degraded_reasons: config_conflict") {
+		t.Errorf("health text omitted degraded reason: %s", textRecorder.Body.String())
+	}
+}
+
 func TestHealthFrontendAndAPITextFormats(t *testing.T) {
 	s := newHealthyTestServer(t)
 	frontend := httptest.NewRecorder()

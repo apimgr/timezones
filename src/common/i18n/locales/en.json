@@ -288,6 +288,13 @@
     "requests_24h": "Requests in the last 24 hours",
     "active_connections": "Active requests",
     "degraded": "Service degraded; a dependency is unavailable.",
+    "degraded_reasons_title": "Degraded reasons",
+    "degraded_reasons": {
+      "server_token_invalid": "The operator token is invalid.",
+      "secrets_unreadable": "The secrets file could not be read.",
+      "config_conflict": "Conflicting legacy configuration keys were found.",
+      "config_migration_failed": "A legacy configuration value could not be migrated."
+    },
     "state_healthy": "healthy",
     "state_degraded": "degraded",
     "state_unhealthy": "unhealthy; a critical dependency is unavailable",

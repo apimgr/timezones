@@ -142,7 +142,7 @@ func TestSecureBackupEncryptionPasswordEncryptsAtRestAndFailsClosedOnUnreadableV
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored := valueString(mustValueAt(parsed.values, "server.backup.encryption_password"))
+	stored := valueString(mustValueAt(parsed.values, "backup.encryption.password"))
 	if !strings.HasPrefix(stored, "enc:v1:") {
 		t.Fatalf("stored backup password is not encrypted: %q", stored)
 	}

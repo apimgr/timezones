@@ -288,6 +288,13 @@
     "requests_24h": "Anfragen in den letzten 24 Stunden",
     "active_connections": "Aktive Anfragen",
     "degraded": "Dienst beeinträchtigt; eine Abhängigkeit ist nicht verfügbar.",
+    "degraded_reasons_title": "Gründe für den beeinträchtigten Status",
+    "degraded_reasons": {
+      "server_token_invalid": "Das Betreiber-Token ist ungültig.",
+      "secrets_unreadable": "Die Geheimnisdatei kann nicht gelesen werden.",
+      "config_conflict": "Widersprüchliche alte Konfigurationsschlüssel wurden gefunden.",
+      "config_migration_failed": "Ein alter Konfigurationswert konnte nicht migriert werden."
+    },
     "state_healthy": "gesund",
     "state_degraded": "beeinträchtigt",
     "state_unhealthy": "nicht verfügbar; eine kritische Abhängigkeit ist ausgefallen",

@@ -71,20 +71,21 @@ func marshalOrderedHealthMap(values map[string]any, preferred []string) ([]byte,
 }
 
 type healthResponse struct {
-	Project        projectInfo           `json:"project"`
-	Status         string                `json:"status"`
-	PendingRestart bool                  `json:"pending_restart,omitempty"`
-	RestartReason  []string              `json:"restart_reason,omitempty"`
-	Maintenance    *maintenanceInfo      `json:"maintenance,omitempty"`
-	Version        string                `json:"version"`
-	GoVersion      string                `json:"go_version"`
-	Build          buildInfo             `json:"build"`
-	Uptime         string                `json:"uptime"`
-	Mode           string                `json:"mode"`
-	Timestamp      time.Time             `json:"timestamp"`
-	Features       orderedHealthFeatures `json:"features"`
-	Checks         orderedHealthChecks   `json:"checks"`
-	Stats          statsInfo             `json:"stats"`
+	Project         projectInfo           `json:"project"`
+	Status          string                `json:"status"`
+	PendingRestart  bool                  `json:"pending_restart,omitempty"`
+	RestartReason   []string              `json:"restart_reason,omitempty"`
+	DegradedReasons []string              `json:"degraded_reasons,omitempty"`
+	Maintenance     *maintenanceInfo      `json:"maintenance,omitempty"`
+	Version         string                `json:"version"`
+	GoVersion       string                `json:"go_version"`
+	Build           buildInfo             `json:"build"`
+	Uptime          string                `json:"uptime"`
+	Mode            string                `json:"mode"`
+	Timestamp       time.Time             `json:"timestamp"`
+	Features        orderedHealthFeatures `json:"features"`
+	Checks          orderedHealthChecks   `json:"checks"`
+	Stats           statsInfo             `json:"stats"`
 }
 
 type projectInfo struct {

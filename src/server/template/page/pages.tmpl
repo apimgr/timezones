@@ -303,6 +303,12 @@
 {{if eq .HealthStatus "maintenance"}}{{$statusClass = "status-error"}}{{$statusIcon = "🚧"}}{{end}}
 {{if eq .HealthStatus "shutting_down"}}{{$statusClass = "status-error"}}{{$statusIcon = "🛑"}}{{end}}
 <div class="status-banner {{$statusClass}}" role="status"><span aria-hidden="true">{{$statusIcon}}</span> <span>{{t (printf "health.state_%s" .HealthStatus)}}</span></div>
+{{with .HealthDegradedReasons}}
+<section class="section-card" aria-labelledby="health-degraded-reasons-heading">
+    <h2 id="health-degraded-reasons-heading">{{t "health.degraded_reasons_title"}}</h2>
+    <ul>{{range .}}<li>{{t (printf "health.degraded_reasons.%s" .)}}</li>{{end}}</ul>
+</section>
+{{end}}
 <section class="section-card" aria-labelledby="health-version-heading">
     <h2 id="health-version-heading">{{t "health.section.version"}}</h2>
     <dl class="info-list">

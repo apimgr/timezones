@@ -288,6 +288,13 @@
     "requests_24h": "الطلبات خلال آخر 24 ساعة",
     "active_connections": "الطلبات النشطة",
     "degraded": "الخدمة متدهورة؛ أحد التبعيات غير متاح.",
+    "degraded_reasons_title": "أسباب تدهور الحالة",
+    "degraded_reasons": {
+      "server_token_invalid": "رمز المشغّل غير صالح.",
+      "secrets_unreadable": "تعذرت قراءة ملف الأسرار.",
+      "config_conflict": "تم العثور على مفاتيح إعدادات قديمة متعارضة.",
+      "config_migration_failed": "تعذرت ترحيل قيمة إعدادات قديمة."
+    },
     "state_healthy": "سليم",
     "state_degraded": "متدهور",
     "state_unhealthy": "غير سليم؛ أحد المكونات الأساسية غير متاح",

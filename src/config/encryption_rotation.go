@@ -57,6 +57,7 @@ func RecoverEncryptionKeySecrets(configDir string, cfg *Config, currentKey, prev
 	mu.Lock()
 	updated := configFromValues(runtimeValues, cfg.Sources)
 	updated.ValueSources = cloneValueSources(cfg.ValueSources)
+	updated.DegradedReasons = append([]string(nil), cfg.DegradedReasons...)
 	*cfg = *updated
 	if current == cfg {
 		current = cfg
@@ -278,11 +279,13 @@ func SetEncryptionKey(cfg *Config, key []byte) error {
 	if current == cfg {
 		updated := configFromValues(cfg.Values, cfg.Sources)
 		updated.ValueSources = cloneValueSources(cfg.ValueSources)
+		updated.DegradedReasons = append([]string(nil), cfg.DegradedReasons...)
 		*cfg = *updated
 		current = cfg
 	} else {
 		updated := configFromValues(cfg.Values, cfg.Sources)
 		updated.ValueSources = cloneValueSources(cfg.ValueSources)
+		updated.DegradedReasons = append([]string(nil), cfg.DegradedReasons...)
 		*cfg = *updated
 	}
 	return nil

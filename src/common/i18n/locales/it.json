@@ -288,6 +288,13 @@
     "requests_24h": "Richieste nelle ultime 24 ore",
     "active_connections": "Richieste attive",
     "degraded": "Servizio degradato; una dipendenza non è disponibile.",
+    "degraded_reasons_title": "Motivi dello stato degradato",
+    "degraded_reasons": {
+      "server_token_invalid": "Il token dell’operatore non è valido.",
+      "secrets_unreadable": "Impossibile leggere il file dei segreti.",
+      "config_conflict": "Sono state trovate chiavi di configurazione legacy in conflitto.",
+      "config_migration_failed": "Impossibile migrare un valore di configurazione precedente."
+    },
     "state_healthy": "operativo",
     "state_degraded": "degradato",
     "state_unhealthy": "non disponibile; una dipendenza critica non è accessibile",

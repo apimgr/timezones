@@ -10,13 +10,14 @@ import (
 // nested configuration tree while the named fields preserve the existing
 // server package API.
 type Config struct {
-	Server      ServerConfig      `yaml:"server"`
-	WebUI       WebUIConfig       `yaml:"web-ui"`
-	WebRobots   WebRobotsConfig   `yaml:"web-robots"`
-	WebSecurity WebSecurityConfig `yaml:"web-security"`
-	Values      map[string]any    `yaml:"-"`
-	Sources     []string          `yaml:"-"`
-	ValueSources map[string]ValueSource `yaml:"-"`
+	Server          ServerConfig           `yaml:"server"`
+	WebUI           WebUIConfig            `yaml:"web-ui"`
+	WebRobots       WebRobotsConfig        `yaml:"web-robots"`
+	WebSecurity     WebSecurityConfig      `yaml:"web-security"`
+	Values          map[string]any         `yaml:"-"`
+	Sources         []string               `yaml:"-"`
+	ValueSources    map[string]ValueSource `yaml:"-"`
+	DegradedReasons []string               `yaml:"-"`
 }
 
 // ValueSource identifies the layer supplying one effective configuration key.
@@ -48,6 +49,7 @@ func ApplyRuntimeOverride(cfg *Config, key string, value any, source ValueSource
 		result.ValueSources = defaultValueSources(values)
 	}
 	result.ValueSources[key] = source
+	result.DegradedReasons = append([]string(nil), cfg.DegradedReasons...)
 	return result
 }
 
@@ -57,6 +59,14 @@ func (c *Config) DiagnosticSettings() map[string]DiagnosticSetting {
 	result := map[string]DiagnosticSetting{}
 	if c == nil {
 		c = DefaultConfig()
+	}
+	canonical := runtimeConfigValuesToCanonical(c.Values)
+	sources := make(map[string]ValueSource, len(c.ValueSources))
+	for runtimePath, source := range c.ValueSources {
+		canonicalPath := canonicalPathForRuntimePath(runtimePath)
+		if canonicalPath != "" {
+			sources[canonicalPath] = source
+		}
 	}
 	var visit func(map[string]any, string)
 	visit = func(values map[string]any, prefix string) {
@@ -74,14 +84,14 @@ func (c *Config) DiagnosticSettings() map[string]DiagnosticSetting {
 			} else {
 				value = cloneValue(value)
 			}
-			source, ok := c.ValueSources[path]
+			source, ok := sources[path]
 			if !ok {
 				source = ValueSource{Layer: "default", Name: "built-in defaults"}
 			}
 			result[path] = DiagnosticSetting{Value: value, Source: source}
 		}
 	}
-	visit(c.Values, "")
+	visit(canonical, "")
 	return result
 }
 

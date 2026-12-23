@@ -148,16 +148,16 @@ func TestConfigMigrationMovesRenamedKeyComments(t *testing.T) {
 		t.Fatalf("parse migrated config: %v", err)
 	}
 	root := document.Content[0]
-	logs := configYAMLKeyNode(root, "server.logs")
+	logs := configYAMLKeyNode(root, "log")
 	if logs == nil || !strings.Contains(logs.HeadComment, "logging section detail") {
-		t.Errorf("renamed section comment not attached to server.logs: %#v", logs)
+		t.Errorf("renamed section comment not attached to log: %#v", logs)
 	}
-	level := configYAMLValueNode(root, "server.logs.level")
+	level := configYAMLValueNode(root, "log.level")
 	if level == nil {
-		t.Fatal("migrated server.logs.level is missing")
+		t.Fatal("migrated log.level is missing")
 	}
-	levelKey := configYAMLKeyNode(root, "server.logs.level")
+	levelKey := configYAMLKeyNode(root, "log.level")
 	if !strings.Contains(levelKey.HeadComment, "level explanation") || !strings.Contains(level.LineComment, "preserve inline detail") {
-		t.Errorf("renamed key comments were not preserved on server.logs.level: key=%#v value=%#v", levelKey, level)
+		t.Errorf("renamed key comments were not preserved on log.level: key=%#v value=%#v", levelKey, level)
 	}
 }
