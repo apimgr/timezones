@@ -176,7 +176,7 @@ jobs:
             --label "org.opencontainers.image.documentation=${{ github.server_url }}/${{ github.repository }}" \
             --label "org.opencontainers.image.vcs-type=Git" \
             --label "com.github.containers.toolbox=false" .
-          IMAGE=local/scan-target:ci ./tests/image.sh
+          PROJECT_TMP_DIR="${RUNNER_TEMP:-${TMPDIR:-$HOME/.local/tmp}}/$PROJECT_ORG/$INTERNAL_NAME" IMAGE=local/scan-target:ci ./tests/image.sh
       - name: Scan image (Trivy)
         if: hashFiles('docker/Dockerfile') != ''
         run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.70.0 image --exit-code 1 --severity CRITICAL,HIGH local/scan-target:ci
