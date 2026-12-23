@@ -185,8 +185,9 @@ metadata, and checks the runtime commands and Tor health. The check allows
 offline runners to skip overlay bootstrap unless `REQUIRE_OVERLAY=1` is set.
 `./tests/run_tests.sh` checks binaries and HTTP behavior in Docker;
 `./tests/e2e.sh` runs browser
-checks. `./tests/docker.sh` reuses executable server and CLI binaries supplied
-via `BINDIR`, or builds them with the Docker toolchain otherwise; it checks
+checks. `./tests/docker.sh` reuses executable server and CLI binaries from the
+stable project-scoped temporary directory, or builds them with the Docker
+toolchain otherwise; it checks
 operator and owner/linked-token authorization, authenticated CLI reads and
 token create/list/rename/revoke operations, private secret storage, debug-route
 authorization, and Tor/I2P health and bootstrap state. Set `TOR_WAIT`
