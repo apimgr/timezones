@@ -43,6 +43,21 @@ owner_token: timezones_owner_token_wxaarpwb
 [`dmfilipenko/timezones.json`](https://github.com/dmfilipenko/timezones.json).
 Its source and license are recorded in `LICENSE.md`.
 
+### Homepage
+
+- **title:** Find a timezone
+- **description:** Welcome to the Timezones reference.
+- **lead_component:** timezone-search
+- **actions:** `browse-timezones` — Browse timezone records at `/timezones` (secondary)
+- **stats:** none
+- **sections:** none
+
+### UI components
+
+| Name | Block and elements | Variants | States |
+|------|--------------------|----------|--------|
+| `timezone-search` | Lead search form built from the shared `.search-form--lead`, `.input`, and `.btn` catalog components; submits `GET /timezones/search?q={query}` | Search by timezone name, abbreviation, city, region, or IANA identifier | Empty, focused, submitted, and server-rendered invalid-search response |
+
 ### Roles & permissions
 
 There are no user accounts or password-based roles. Public REST reads and public pages require no token. The MCP endpoint, token-management actions, metrics, and operator-only operations require the Bearer credentials and permissions defined by AI.md.

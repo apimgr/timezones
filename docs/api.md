@@ -23,7 +23,7 @@ envelope.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/v1/` | API name, version, and endpoint entry points |
-| GET | `/api/v1/homepage` | Localized homepage title, description, actions, and section data |
+| GET | `/api/v1/homepage` | Localized homepage title, description, lead component, actions, statistics, and section data |
 | GET | `/api/v1/timezones` | List records; supports `page`, `limit`, `offset`, and `isdst` |
 | GET | `/api/v1/timezones.json` | Return the bundled JSON dataset |
 | GET | `/api/v1/timezones/search?q={query}` | Search names, descriptions, abbreviations, and IANA identifiers |
@@ -35,6 +35,14 @@ envelope.
 | GET | `/api/v1/timezones/current/{iana-id}` | Return current time and offset for an IANA identifier |
 | GET | `/api/v1/stats` | Dataset statistics |
 | GET | `/api/v1/count` | Dataset record count |
+
+The homepage response contains `title`, `description`, `badge`,
+`lead_component`, `actions`, `stats`, and `sections`. For this project,
+`lead_component` is `timezone-search`; the HTML homepage renders it as a
+server-side GET form to `/timezones/search`. The `actions` array includes a
+secondary link to `/timezones`; `badge`, `stats`, and `sections` are empty or
+`null` because no deployment-specific values or additional homepage sections
+are declared.
 
 The `offset`, `abbr`, `utc`, and `value` lookup routes are also available as
 browser pages under `/timezones/`. Offset and abbreviation lookups support
